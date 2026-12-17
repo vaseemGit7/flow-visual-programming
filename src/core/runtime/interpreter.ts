@@ -104,6 +104,7 @@ export function createInterpreter(graph: Graph, options: InterpreterOptions = {}
       if (e.kind === 'data') dataSource.set(`${e.to.node}:${e.to.port}`, e.from);
       else execTarget.set(`${e.from.node}:${e.from.port}`, e.to.node);
     }
+    currentNode = entryId;
   }
 
   const services = (nodeId: string): ExecServices => ({
@@ -171,22 +172,20 @@ export function createInterpreter(graph: Graph, options: InterpreterOptions = {}
 
   const finished = () => status === 'completed' || status === 'error' || status === 'step_limit' || status === 'invalid';
 
-  const step = (): ExecutionState => {
-    if (finished()) return getState();
-    if (status === 'ready') {
-      status = 'running';
-      currentNode = entryId;
-    }
+  /** Advances one step without building a state snapshot. */
+  const advance = (): void => {
+    if (finished()) return;
+    if (status === 'ready') status = 'running';
     const nodeId = currentNode;
     if (nodeId === null) {
       status = 'completed';
-      return getState();
+      return;
     }
     if (steps >= maxSteps) {
       status = 'step_limit';
       error = { code: 'STEP_LIMIT', message: `Execution stopped after ${maxSteps} steps`, nodeId };
       currentNode = null;
-      return getState();
+      return;
     }
     steps += 1;
     const node = nodes.get(nodeId)!;
@@ -208,11 +207,15 @@ export function createInterpreter(graph: Graph, options: InterpreterOptions = {}
           ? { code: e.code, message: e.message, nodeId: e.nodeId ?? nodeId }
           : { code: 'INTERNAL', message: e instanceof Error ? e.message : String(e), nodeId };
     }
+  };
+
+  const step = (): ExecutionState => {
+    advance();
     return getState();
   };
 
   const run = (): ExecutionState => {
-    while (!finished()) step();
+    while (!finished()) advance();
     return getState();
   };
 

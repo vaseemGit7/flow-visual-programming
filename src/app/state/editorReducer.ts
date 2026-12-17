@@ -1,0 +1,241 @@
+/**
+ * Editor state. Every graph change goes through a pure core operation; this
+ * reducer only adds selection, viewport, history and run/message bookkeeping.
+ */
+import {
+  addNode,
+  addVariable,
+  connect,
+  disconnect,
+  moveNode,
+  removeNode,
+  removeVariable,
+  renameGraph,
+  runGraph,
+  updateNodeConfig,
+  updateVariable,
+  type ExecutionState,
+  type Graph,
+  type PortRef,
+  type Position,
+  type Value,
+  type ValueType,
+  type VariableDecl,
+} from '../../core';
+import { findFreeSpot, screenToWorld, type Size, type Viewport } from '../editor/geometry';
+import { estimateSize, layoutNodes, nodeRect } from '../editor/layout';
+import { emptyHistory, record, redo, undo, type History } from './history';
+
+export type Selection = { readonly kind: 'node' | 'edge'; readonly id: string } | null;
+
+export interface Message {
+  readonly text: string;
+  readonly kind: 'info' | 'error';
+  /** Increments on every message so identical texts still re-render. */
+  readonly seq: number;
+}
+
+export interface EditorState {
+  readonly graph: Graph;
+  readonly selection: Selection;
+  readonly viewport: Viewport;
+  readonly history: History;
+  readonly lastRun: ExecutionState | null;
+  readonly message: Message | null;
+  /** Graph as last saved/opened; `graph !== cleanGraph` means unsaved changes. */
+  readonly cleanGraph: Graph;
+  /** Consecutive commits with the same key collapse into one undo entry (typing). */
+  readonly coalesceKey: string | null;
+  /** Graph before the current node drag started (null when not dragging). */
+  readonly dragOrigin: Graph | null;
+  readonly addCount: number;
+  readonly canvasSize: Size;
+}
+
+export type EditorAction =
+  | { type: 'addNode'; nodeType: string; position?: Position }
+  | { type: 'removeSelection' }
+  | { type: 'connect'; from: PortRef; to: PortRef }
+  | { type: 'disconnect'; edgeId: string }
+  | { type: 'updateConfig'; nodeId: string; patch: Readonly<Record<string, Value>> }
+  | { type: 'addVariable'; decl: VariableDecl }
+  | { type: 'updateVariable'; name: string; patch: { name?: string; type?: ValueType; initial?: Value } }
+  | { type: 'removeVariable'; name: string }
+  | { type: 'renameGraph'; name: string }
+  | { type: 'dragStart' }
+  | { type: 'dragMove'; nodeId: string; position: Position }
+  | { type: 'dragEnd' }
+  | { type: 'undo' }
+  | { type: 'redo' }
+  | { type: 'select'; selection: Selection }
+  | { type: 'setViewport'; viewport: Viewport }
+  | { type: 'setCanvasSize'; size: Size }
+  | { type: 'run' }
+  | { type: 'message'; text: string; kind?: 'info' | 'error' }
+  | { type: 'replaceGraph'; graph: Graph; clean: boolean; message: string }
+  | { type: 'markSaved'; message: string };
+
+export const INITIAL_VIEWPORT: Viewport = { x: 0, y: 0, zoom: 1 };
+
+export function initialState(graph: Graph): EditorState {
+  return {
+    graph,
+    selection: null,
+    viewport: INITIAL_VIEWPORT,
+    history: emptyHistory,
+    lastRun: null,
+    message: null,
+    cleanGraph: graph,
+    coalesceKey: null,
+    dragOrigin: null,
+    addCount: 0,
+    canvasSize: { width: 800, height: 500 },
+  };
+}
+
+function withMessage(state: EditorState, text: string, kind: 'info' | 'error' = 'info'): EditorState {
+  return { ...state, message: { text, kind, seq: (state.message?.seq ?? 0) + 1 } };
+}
+
+/** Apply a new graph as one undoable step (or merge into the previous step for the same key). */
+function commit(state: EditorState, graph: Graph, key: string | null = null): EditorState {
+  if (graph === state.graph) return state;
+  const merge = key !== null && key === state.coalesceKey;
+  return {
+    ...state,
+    graph,
+    history: merge ? state.history : record(state.history, state.graph),
+    coalesceKey: key,
+  };
+}
+
+/** Drop a selection that points at something no longer in the graph. */
+function fixSelection(graph: Graph, selection: Selection): Selection {
+  if (!selection) return null;
+  const exists =
+    selection.kind === 'node'
+      ? graph.nodes.some((n) => n.id === selection.id)
+      : graph.edges.some((e) => e.id === selection.id);
+  return exists ? selection : null;
+}
+
+function defaultAddPosition(state: EditorState, nodeType: string): Position {
+  const { viewport, canvasSize } = state;
+  const topLeft = screenToWorld({ x: 0, y: 0 }, viewport);
+  const visible = {
+    x: topLeft.x,
+    y: topLeft.y,
+    width: canvasSize.width / viewport.zoom,
+    height: canvasSize.height / viewport.zoom,
+  };
+  const occupied = [...layoutNodes(state.graph).values()].map(nodeRect);
+  return findFreeSpot(visible, estimateSize(nodeType), occupied, state.addCount);
+}
+
+export function editorReducer(state: EditorState, action: EditorAction): EditorState {
+  switch (action.type) {
+    case 'addNode': {
+      const r = addNode(state.graph, action.nodeType, action.position ?? defaultAddPosition(state, action.nodeType));
+      if (!r.ok) return withMessage(state, r.error, 'error');
+      return {
+        ...commit(state, r.value.graph),
+        selection: { kind: 'node', id: r.value.nodeId },
+        addCount: state.addCount + 1,
+      };
+    }
+    case 'removeSelection': {
+      const sel = state.selection;
+      if (!sel) return state;
+      const graph = sel.kind === 'node' ? removeNode(state.graph, sel.id) : disconnect(state.graph, sel.id);
+      return { ...commit(state, graph), selection: null };
+    }
+    case 'connect': {
+      const r = connect(state.graph, action.from, action.to);
+      if (!r.ok) return withMessage(state, `Cannot connect: ${r.error}`, 'error');
+      const next = commit(state, r.value.graph);
+      return r.value.replaced.length > 0
+        ? withMessage(next, `Connected (replaced ${r.value.replaced.join(', ')})`)
+        : next;
+    }
+    case 'disconnect':
+      return { ...commit(state, disconnect(state.graph, action.edgeId)), selection: null };
+    case 'updateConfig':
+      return commit(
+        state,
+        updateNodeConfig(state.graph, action.nodeId, action.patch),
+        `config:${action.nodeId}:${Object.keys(action.patch).join(',')}`,
+      );
+    case 'addVariable': {
+      const r = addVariable(state.graph, action.decl);
+      if (!r.ok) return withMessage(state, r.error, 'error');
+      return withMessage(commit(state, r.value), `Added variable "${action.decl.name}"`);
+    }
+    case 'updateVariable': {
+      const r = updateVariable(state.graph, action.name, action.patch);
+      if (!r.ok) return withMessage(state, r.error, 'error');
+      return commit(state, r.value);
+    }
+    case 'removeVariable':
+      return commit(state, removeVariable(state.graph, action.name));
+    case 'renameGraph':
+      return commit(state, renameGraph(state.graph, action.name), 'rename');
+    case 'dragStart':
+      return { ...state, dragOrigin: state.graph };
+    case 'dragMove':
+      // Live drag: no history entry; the whole drag is recorded once on dragEnd.
+      return { ...state, graph: moveNode(state.graph, action.nodeId, action.position) };
+    case 'dragEnd': {
+      const origin = state.dragOrigin;
+      if (!origin) return state;
+      if (origin === state.graph) return { ...state, dragOrigin: null };
+      return { ...state, dragOrigin: null, history: record(state.history, origin), coalesceKey: null };
+    }
+    case 'undo':
+    case 'redo': {
+      const r = action.type === 'undo' ? undo(state.history, state.graph) : redo(state.history, state.graph);
+      if (!r) return state;
+      return {
+        ...state,
+        graph: r.graph,
+        history: r.history,
+        coalesceKey: null,
+        selection: fixSelection(r.graph, state.selection),
+      };
+    }
+    case 'select':
+      return { ...state, selection: action.selection };
+    case 'setViewport':
+      return { ...state, viewport: action.viewport };
+    case 'setCanvasSize':
+      return { ...state, canvasSize: action.size };
+    case 'run': {
+      const result = runGraph(state.graph);
+      const text =
+        result.status === 'completed'
+          ? `Run completed in ${result.steps} step${result.steps === 1 ? '' : 's'}`
+          : result.status === 'invalid'
+            ? 'Graph has errors; fix the problems before running'
+            : `Run stopped: ${result.error?.message ?? result.status}`;
+      return withMessage({ ...state, lastRun: result }, text, result.status === 'completed' ? 'info' : 'error');
+    }
+    case 'message':
+      return withMessage(state, action.text, action.kind);
+    case 'replaceGraph': {
+      const next = commit(state, action.graph);
+      return withMessage(
+        {
+          ...next,
+          coalesceKey: null,
+          selection: null,
+          lastRun: null,
+          viewport: INITIAL_VIEWPORT,
+          addCount: 0,
+          cleanGraph: action.clean ? action.graph : state.cleanGraph,
+        },
+        action.message,
+      );
+    }
+    case 'markSaved':
+      return withMessage({ ...state, cleanGraph: state.graph, coalesceKey: null }, action.message);
+  }
+}
