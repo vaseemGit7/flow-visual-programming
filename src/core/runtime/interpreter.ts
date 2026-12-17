@@ -14,7 +14,7 @@
 import type { ExecServices, NodeDefinition, NodePorts } from '../nodes/definition';
 import { builtinRegistry, definitionContext, type NodeRegistry } from '../nodes/registry';
 import { validateGraph, type Diagnostic } from '../validation/graph';
-import type { Graph, NodeInstance, Value } from '../types';
+import type { DataType, Graph, NodeInstance, Value } from '../types';
 import { RuntimeFault, type RuntimeError } from './errors';
 import { formatValue, typeOfValue, valueMatches } from './values';
 
@@ -130,33 +130,61 @@ export function createInterpreter(graph: Graph, options: InterpreterOptions = {}
     },
   });
 
-  /** Evaluate all data inputs of `nodeId`, pulling through pure nodes. */
-  const gatherInputs = (nodeId: string, memo: Map<string, Value>): Record<string, Value> => {
-    const inputs: Record<string, Value> = {};
+  /** Source node of each data input of `nodeId` (throws MISSING_INPUT if unconnected). */
+  const dataSources = (nodeId: string): { port: string; type: DataType; source: string }[] => {
+    const out: { port: string; type: DataType; source: string }[] = [];
     for (const p of ports.get(nodeId)!.inputs) {
       if (p.type === 'exec') continue;
       const src = dataSource.get(`${nodeId}:${p.id}`);
       if (!src) throw new RuntimeFault('MISSING_INPUT', `Input "${p.id}" is not connected`, nodeId);
-      const v = evaluatePure(src.node, memo);
-      if (!valueMatches(v, p.type)) {
-        throw new RuntimeFault('TYPE_MISMATCH', `Input "${p.id}" expected ${p.type}, got ${typeOfValue(v)}`, nodeId);
+      out.push({ port: p.id, type: p.type, source: src.node });
+    }
+    return out;
+  };
+
+  /** Read already-evaluated inputs from the memo, checking their runtime types. */
+  const collectInputs = (nodeId: string, memo: Map<string, Value>): Record<string, Value> => {
+    const inputs: Record<string, Value> = {};
+    for (const { port, type, source } of dataSources(nodeId)) {
+      const v = memo.get(source)!;
+      if (!valueMatches(v, type)) {
+        throw new RuntimeFault('TYPE_MISMATCH', `Input "${port}" expected ${type}, got ${typeOfValue(v)}`, nodeId);
       }
-      inputs[p.id] = v;
+      inputs[port] = v;
     }
     return inputs;
   };
 
-  const evaluatePure = (nodeId: string, memo: Map<string, Value>): Value => {
-    const cached = memo.get(nodeId);
-    if (cached !== undefined) return cached;
-    const def = defs.get(nodeId)!;
-    if (def.kind !== 'pure') {
-      throw new RuntimeFault('INTERNAL', `Node ${nodeId} is not a value-producing node`, nodeId);
+  /**
+   * Evaluate the pure nodes feeding `nodeId` and return its inputs.
+   * Iterative post-order traversal with an explicit stack, so evaluation depth
+   * is not limited by the host's call stack (the validator guarantees acyclicity).
+   */
+  const gatherInputs = (nodeId: string, memo: Map<string, Value>): Record<string, Value> => {
+    const stack: string[] = dataSources(nodeId).map((s) => s.source);
+    while (stack.length > 0) {
+      const id = stack[stack.length - 1]!;
+      if (memo.has(id)) {
+        stack.pop();
+        continue;
+      }
+      const def = defs.get(id)!;
+      if (def.kind !== 'pure') {
+        throw new RuntimeFault('INTERNAL', `Node ${id} is not a value-producing node`, id);
+      }
+      let pending = false;
+      for (const s of dataSources(id)) {
+        if (!memo.has(s.source)) {
+          stack.push(s.source);
+          pending = true;
+        }
+      }
+      if (pending) continue;
+      const inputs = collectInputs(id, memo);
+      memo.set(id, withNode(id, () => def.evaluate(inputs, nodes.get(id)!, services(id))));
+      stack.pop();
     }
-    const inputs = gatherInputs(nodeId, memo);
-    const v = withNode(nodeId, () => def.evaluate(inputs, nodes.get(nodeId)!, services(nodeId)));
-    memo.set(nodeId, v);
-    return v;
+    return collectInputs(nodeId, memo);
   };
 
   const getState = (): ExecutionState => ({
@@ -195,6 +223,9 @@ export function createInterpreter(graph: Graph, options: InterpreterOptions = {}
       if (def.kind !== 'exec') throw new RuntimeFault('INTERNAL', `Control reached non-exec node ${nodeId}`, nodeId);
       inputs = gatherInputs(nodeId, new Map());
       const exit = withNode(nodeId, () => def.execute(inputs, node, services(nodeId)));
+      if (exit !== null && !ports.get(nodeId)!.outputs.some((p) => p.id === exit && p.type === 'exec')) {
+        throw new RuntimeFault('INTERNAL', `Node returned unknown exit port "${exit}"`, nodeId);
+      }
       trace.push({ step: steps, nodeId, nodeType: node.type, inputs, exitPort: exit });
       currentNode = exit === null ? null : (execTarget.get(`${nodeId}:${exit}`) ?? null);
       if (currentNode === null) status = 'completed';

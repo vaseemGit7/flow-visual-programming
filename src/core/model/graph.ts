@@ -29,15 +29,24 @@ export function createGraph(name = 'Untitled'): Graph {
   return { schemaVersion: SCHEMA_VERSION, metadata: { name }, nodes: [], edges: [], variables: [] };
 }
 
-/** Smallest `${prefix}${k}` with k greater than every numeric suffix already used. */
+/**
+ * `${prefix}${k}` with k one greater than the largest numeric suffix in use.
+ * Only canonical decimal suffixes that are safe integers count; if max+1 would
+ * not be a safe integer, the smallest unused k is chosen instead. Never returns
+ * an id that is already in `existing`.
+ */
 export function nextId(prefix: string, existing: Iterable<string>): string {
+  const used = new Set(existing);
   let max = 0;
-  for (const id of existing) {
+  for (const id of used) {
     if (!id.startsWith(prefix)) continue;
-    const k = Number(id.slice(prefix.length));
-    if (Number.isInteger(k) && k > max) max = k;
+    const suffix = id.slice(prefix.length);
+    if (!/^[1-9][0-9]*$/.test(suffix)) continue;
+    const k = Number(suffix);
+    if (Number.isSafeInteger(k) && k > max) max = k;
   }
-  return `${prefix}${max + 1}`;
+  if (Number.isSafeInteger(max + 1) && !used.has(`${prefix}${max + 1}`)) return `${prefix}${max + 1}`;
+  for (let k = 1; ; k++) if (!used.has(`${prefix}${k}`)) return `${prefix}${k}`;
 }
 
 export function getNode(graph: Graph, id: string): NodeInstance | undefined {
@@ -75,12 +84,19 @@ export function removeNode(graph: Graph, id: string): Graph {
   };
 }
 
+/** Returns the same graph object when the position does not change. */
 export function moveNode(graph: Graph, id: string, position: Position): Graph {
-  return mapNode(graph, id, (n) => ({ ...n, position: sanitizePosition(position) }));
+  const p = sanitizePosition(position);
+  return mapNode(graph, id, (n) => (n.position.x === p.x && n.position.y === p.y ? n : { ...n, position: p }));
 }
 
+/** Returns the same graph object when every patched value is already set. */
 export function updateNodeConfig(graph: Graph, id: string, patch: Readonly<Record<string, Value>>): Graph {
-  return mapNode(graph, id, (n) => ({ ...n, config: { ...n.config, ...patch } }));
+  return mapNode(graph, id, (n) =>
+    Object.entries(patch).every(([k, v]) => Object.hasOwn(n.config, k) && Object.is(n.config[k], v))
+      ? n
+      : { ...n, config: { ...n.config, ...patch } },
+  );
 }
 
 // ------------------------------------------------------------------ edges
@@ -156,6 +172,9 @@ export function updateVariable(
   const problem = checkVariableDecl(next, graph.variables.filter((v) => v.name !== name));
   if (problem) return err(problem);
 
+  if (next.name === current.name && next.type === current.type && Object.is(next.initial, current.initial)) {
+    return ok(graph);
+  }
   const renamed = next.name !== name;
   return ok({
     ...graph,
@@ -194,8 +213,9 @@ function mapNode(graph: Graph, id: string, f: (n: NodeInstance) => NodeInstance)
   let changed = false;
   const nodes = graph.nodes.map((n) => {
     if (n.id !== id) return n;
-    changed = true;
-    return f(n);
+    const m = f(n);
+    if (m !== n) changed = true;
+    return m;
   });
   return changed ? { ...graph, nodes } : graph;
 }

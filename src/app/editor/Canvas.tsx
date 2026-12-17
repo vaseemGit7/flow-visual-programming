@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { checkConnection, type PortDef, type PortRef, type PortType } from '../../core';
 import { useEditor } from '../state/EditorContext';
-import { INITIAL_VIEWPORT } from '../state/editorReducer';
+import { INITIAL_VIEWPORT, sameProgram } from '../state/editorReducer';
 import { PORT_COLORS } from './colors';
 import { EdgeView } from './EdgeView';
 import { edgePath, screenToWorld, zoomAt, type Point } from './geometry';
@@ -35,7 +35,9 @@ function blurActiveInput() {
 
 export function Canvas() {
   const { state, dispatch, validation } = useEditor();
-  const { graph, viewport, selection, lastRun } = state;
+  const { graph, viewport, selection } = state;
+  // Highlight run results only while they still describe the graph on screen.
+  const lastRun = sameProgram(state.lastRunGraph, graph) ? state.lastRun : null;
   const svgRef = useRef<SVGSVGElement>(null);
   const [wire, setWire] = useState<Wire | null>(null);
   const interaction = useRef<Interaction | null>(null);
@@ -169,16 +171,27 @@ export function Canvas() {
       setWire(null);
     };
 
+    const onCancel = () => {
+      const it = interaction.current;
+      interaction.current = null;
+      if (it?.kind === 'node') dispatch({ type: 'dragEnd' });
+      setWire(null);
+    };
+
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && latest.current.wire) setWire(null);
     };
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onCancel);
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
       window.removeEventListener('keydown', onKey);
     };
   }, [dispatch, clientToWorld]);

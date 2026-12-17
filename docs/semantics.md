@@ -22,8 +22,11 @@ Ports are **not** stored in the graph. They are derived from the node's type
 All editing operations (`addNode`, `removeNode`, `moveNode`, `updateNodeConfig`,
 `connect`, `disconnect`, `addVariable`, `updateVariable`, `removeVariable`,
 `renameGraph`) are pure functions returning a new graph. New ids are
-`n<k>` / `e<k>` where `k` is one greater than the largest existing numeric suffix,
-so the same sequence of edits always produces the same graph.
+`n<k>` / `e<k>` where `k` is one greater than the largest existing canonical
+numeric suffix (falling back to the smallest unused `k` if that would exceed the
+safe-integer range), so the same sequence of edits always produces the same graph
+and a new id never collides. Ids of deleted elements may be reused. Edits that
+change nothing return the same graph object.
 
 ## 2. Types and ports
 
@@ -95,6 +98,7 @@ inputs on live nodes are errors; on dead nodes they are warnings.
 ## 5. Execution
 
 `createInterpreter(graph, { maxSteps = 10000 })` returns `{ getState, step, run }`.
+`maxSteps` must be a positive integer (otherwise `createInterpreter` throws `RangeError`).
 `runGraph(graph, options)` is shorthand for `createInterpreter(...).run()`.
 
 1. The graph is validated first. If invalid, status is `invalid`, the
@@ -104,7 +108,9 @@ inputs on live nodes are errors; on dead nodes they are warnings.
    a. All of its data inputs are evaluated by following data edges to pure nodes
       and evaluating those recursively (pull / lazy evaluation).
    b. Within a single step each pure node is evaluated at most once (memoised);
-      across steps nothing is cached, so loops see updated variables.
+      across steps nothing is cached, so loops see updated variables. Evaluation
+      uses an explicit work stack, so data-chain depth is not limited by the host's
+      call stack (validation is likewise iterative).
    c. The node runs and names an exec output; control moves along that output's
       edge. If the output has no edge, the program **completes**.
 4. Before each step, if `steps === maxSteps` the program stops with status
@@ -113,7 +119,8 @@ inputs on live nodes are errors; on dead nodes they are warnings.
 5. Any runtime error stops execution with status `error` and a structured error
    `{ code, message, nodeId }`. Codes: `DIVISION_BY_ZERO`, `NON_FINITE_RESULT`,
    `TYPE_MISMATCH`, `MISSING_INPUT`, `UNKNOWN_VARIABLE`, `INVALID_CONFIG`,
-   `STEP_LIMIT`, `INTERNAL`. Output produced before the error is kept.
+   `STEP_LIMIT`, `INTERNAL`. Output produced before the error is kept. A node
+   implementation that returns an exit port it does not declare raises `INTERNAL`.
 
 State (`ExecutionState`): `status` (`ready` | `running` | `completed` | `error` |
 `step_limit` | `invalid`), `currentNode`, `steps`, `variables`, `output` (lines
@@ -130,7 +137,7 @@ Project file: `{ "format": "flow-project", "schemaVersion": 1, "savedAt"?: ISO s
 `serializeProject(graph, savedAt?)` emits stable key order. `parseProject(text)` returns
 `Result<ProjectFile, string[]>` and runs:
 
-1. size limit (5 MB) and JSON parse;
+1. size limit (5 MB, measured in UTF-8 bytes) and JSON parse;
 2. envelope check (`format` must be `"flow-project"`);
 3. version check: a missing or non-integer version, or one below 1, is rejected. A version
    newer than supported is rejected with a message telling the user to upgrade;

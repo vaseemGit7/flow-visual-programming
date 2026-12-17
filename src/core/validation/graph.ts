@@ -132,7 +132,7 @@ export function validateGraph(graph: Graph, registry: NodeRegistry = builtinRegi
     validEdges.push(e);
     const key = dataEdge ? `${e.to.node}:${e.to.port}` : `${e.from.node}:${e.from.port}`;
     const bucket = dataEdge ? dataInputs : execOutputs;
-    bucket.set(key, [...(bucket.get(key) ?? []), e]);
+    pushTo(bucket, key, e);
   }
   for (const [key, es] of dataInputs) {
     if (es.length > 1) {
@@ -149,27 +149,43 @@ export function validateGraph(graph: Graph, registry: NodeRegistry = builtinRegi
     }
   }
 
-  // ---- data cycles (DFS, deterministic: node order, then edge order)
+  // ---- data cycles (iterative DFS; deterministic: node order, then edge order)
   const dataSucc = new Map<string, string[]>();
+  const execSucc = new Map<string, string[]>();
+  const producers = new Map<string, string[]>();
   for (const e of validEdges) {
-    if (e.kind === 'data') dataSucc.set(e.from.node, [...(dataSucc.get(e.from.node) ?? []), e.to.node]);
+    if (e.kind === 'data') {
+      pushTo(dataSucc, e.from.node, e.to.node);
+      pushTo(producers, e.to.node, e.from.node);
+    } else pushTo(execSucc, e.from.node, e.to.node);
   }
-  const color = new Map<string, 1 | 2>();
+  const color = new Map<string, 1 | 2>(); // 1 = on stack, 2 = done
   const reportedCycle = new Set<string>();
-  const visit = (id: string) => {
-    color.set(id, 1);
-    for (const next of dataSucc.get(id) ?? []) {
+  for (const root of nodes.keys()) {
+    if (color.has(root)) continue;
+    const stack: { id: string; next: number }[] = [{ id: root, next: 0 }];
+    color.set(root, 1);
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]!;
+      const succ = dataSucc.get(frame.id) ?? [];
+      if (frame.next >= succ.length) {
+        color.set(frame.id, 2);
+        stack.pop();
+        continue;
+      }
+      const next = succ[frame.next++]!;
       const c = color.get(next);
       if (c === 1) {
         if (!reportedCycle.has(next)) {
           reportedCycle.add(next);
           error('DATA_CYCLE', 'Data connections form a cycle', { nodeId: next });
         }
-      } else if (c === undefined) visit(next);
+      } else if (c === undefined) {
+        color.set(next, 1);
+        stack.push({ id: next, next: 0 });
+      }
     }
-    color.set(id, 2);
-  };
-  for (const id of nodes.keys()) if (!color.has(id)) visit(id);
+  }
 
   // ---- reachability and liveness
   const reachable = new Set<string>();
@@ -180,15 +196,11 @@ export function validateGraph(graph: Graph, registry: NodeRegistry = builtinRegi
       const id = stack.pop()!;
       if (reachable.has(id)) continue;
       reachable.add(id);
-      for (const e of validEdges) if (e.kind === 'exec' && e.from.node === id) stack.push(e.to.node);
+      for (const t of execSucc.get(id) ?? []) if (!reachable.has(t)) stack.push(t);
     }
   }
   const live = new Set<string>(reachable);
   {
-    const producers = new Map<string, string[]>();
-    for (const e of validEdges) {
-      if (e.kind === 'data') producers.set(e.to.node, [...(producers.get(e.to.node) ?? []), e.from.node]);
-    }
     const stack = [...reachable];
     while (stack.length) {
       for (const p of producers.get(stack.pop()!) ?? []) {
@@ -212,4 +224,10 @@ export function validateGraph(graph: Graph, registry: NodeRegistry = builtinRegi
   }
 
   return { valid: !out.some((d) => d.severity === 'error'), diagnostics: out };
+}
+
+function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
 }

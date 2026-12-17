@@ -41,6 +41,8 @@ export interface EditorState {
   readonly viewport: Viewport;
   readonly history: History;
   readonly lastRun: ExecutionState | null;
+  /** The graph `lastRun` executed. Compare with `sameProgram` to know if results are stale. */
+  readonly lastRunGraph: Graph | null;
   readonly message: Message | null;
   /** Graph as last saved/opened; `graph !== cleanGraph` means unsaved changes. */
   readonly cleanGraph: Graph;
@@ -84,6 +86,7 @@ export function initialState(graph: Graph): EditorState {
     viewport: INITIAL_VIEWPORT,
     history: emptyHistory,
     lastRun: null,
+    lastRunGraph: null,
     message: null,
     cleanGraph: graph,
     coalesceKey: null,
@@ -107,6 +110,32 @@ function commit(state: EditorState, graph: Graph, key: string | null = null): Ed
     history: merge ? state.history : record(state.history, state.graph),
     coalesceKey: key,
   };
+}
+
+/**
+ * True if two graphs describe the same program (node positions may differ).
+ * Relies on the core returning identical node config / edge / variable objects
+ * for edits that do not touch them.
+ */
+export function sameProgram(a: Graph | null, b: Graph | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.edges !== b.edges || a.variables !== b.variables || a.nodes.length !== b.nodes.length) return false;
+  return a.nodes.every((n, i) => {
+    const m = b.nodes[i]!;
+    return n.id === m.id && n.type === m.type && n.config === m.config;
+  });
+}
+
+/** Actions that only touch view state and may happen in the middle of a drag. */
+const VIEW_ACTIONS = new Set<EditorAction['type']>(['dragMove', 'dragEnd', 'setViewport', 'setCanvasSize', 'message', 'select']);
+
+/** Record the in-progress drag (if any) as one history entry and end it. */
+function finishDrag(state: EditorState): EditorState {
+  const origin = state.dragOrigin;
+  if (!origin) return state;
+  if (origin === state.graph) return { ...state, dragOrigin: null };
+  return { ...state, dragOrigin: null, history: record(state.history, origin), coalesceKey: null };
 }
 
 /** Drop a selection that points at something no longer in the graph. */
@@ -133,6 +162,8 @@ function defaultAddPosition(state: EditorState, nodeType: string): Position {
 }
 
 export function editorReducer(state: EditorState, action: EditorAction): EditorState {
+  // Any graph edit or undo during a drag first commits the drag, keeping history linear.
+  if (state.dragOrigin && !VIEW_ACTIONS.has(action.type)) state = finishDrag(state);
   switch (action.type) {
     case 'addNode': {
       const r = addNode(state.graph, action.nodeType, action.position ?? defaultAddPosition(state, action.nodeType));
@@ -180,16 +211,12 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
     case 'renameGraph':
       return commit(state, renameGraph(state.graph, action.name), 'rename');
     case 'dragStart':
-      return { ...state, dragOrigin: state.graph };
+      return { ...state, dragOrigin: state.graph, coalesceKey: null };
     case 'dragMove':
       // Live drag: no history entry; the whole drag is recorded once on dragEnd.
       return { ...state, graph: moveNode(state.graph, action.nodeId, action.position) };
-    case 'dragEnd': {
-      const origin = state.dragOrigin;
-      if (!origin) return state;
-      if (origin === state.graph) return { ...state, dragOrigin: null };
-      return { ...state, dragOrigin: null, history: record(state.history, origin), coalesceKey: null };
-    }
+    case 'dragEnd':
+      return finishDrag(state);
     case 'undo':
     case 'redo': {
       const r = action.type === 'undo' ? undo(state.history, state.graph) : redo(state.history, state.graph);
@@ -203,7 +230,8 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       };
     }
     case 'select':
-      return { ...state, selection: action.selection };
+      // A new selection starts a new undo group for typing.
+      return { ...state, selection: action.selection, coalesceKey: null };
     case 'setViewport':
       return { ...state, viewport: action.viewport };
     case 'setCanvasSize':
@@ -216,7 +244,7 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
           : result.status === 'invalid'
             ? 'Graph has errors; fix the problems before running'
             : `Run stopped: ${result.error?.message ?? result.status}`;
-      return withMessage({ ...state, lastRun: result }, text, result.status === 'completed' ? 'info' : 'error');
+      return withMessage({ ...state, lastRun: result, lastRunGraph: state.graph, coalesceKey: null }, text, result.status === 'completed' ? 'info' : 'error');
     }
     case 'message':
       return withMessage(state, action.text, action.kind);
@@ -228,6 +256,7 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
           coalesceKey: null,
           selection: null,
           lastRun: null,
+          lastRunGraph: null,
           viewport: INITIAL_VIEWPORT,
           addCount: 0,
           cleanGraph: action.clean ? action.graph : state.cleanGraph,

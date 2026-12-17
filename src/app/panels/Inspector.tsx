@@ -240,8 +240,8 @@ function VariablesEditor() {
     <div className="variables">
       <h3 className="section-title">Variables</h3>
       {state.graph.variables.length === 0 && <div className="muted small">No variables declared.</div>}
-      {state.graph.variables.map((v) => (
-        <VariableRow key={v.name} decl={v} />
+      {state.graph.variables.map((v, i) => (
+        <VariableRow key={`${i}:${v.name}`} decl={v} />
       ))}
       <form
         className="var-add"

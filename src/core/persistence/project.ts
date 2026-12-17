@@ -59,7 +59,7 @@ export function parseProject(
   currentVersion: number = SCHEMA_VERSION,
 ): Result<ProjectFile, string[]> {
   if (typeof text !== 'string') return err(['Project data must be text']);
-  if (text.length > MAX_PROJECT_BYTES) return err([`Project file is too large (limit ${MAX_PROJECT_BYTES} bytes)`]);
+  if (utf8Length(text) > MAX_PROJECT_BYTES) return err([`Project file is too large (limit ${MAX_PROJECT_BYTES} bytes)`]);
 
   let raw: unknown;
   try {
@@ -101,4 +101,22 @@ export function isRecord(v: unknown): v is Record<string, unknown> {
 
 function sortKeys<T>(obj: Readonly<Record<string, T>>): Record<string, T> {
   return Object.fromEntries(Object.keys(obj).sort().map((k) => [k, obj[k]!]));
+}
+
+/** UTF-8 byte length without relying on TextEncoder (keeps core free of host APIs). */
+export function utf8Length(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0x80) bytes += 1;
+    else if (c < 0x800) bytes += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+      const d = text.charCodeAt(i + 1);
+      if (d >= 0xdc00 && d <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else bytes += 3;
+    } else bytes += 3;
+  }
+  return bytes;
 }

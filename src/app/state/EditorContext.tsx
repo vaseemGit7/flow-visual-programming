@@ -1,6 +1,7 @@
-import { createContext, useContext, useMemo, useReducer, type Dispatch, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useReducer, useRef, type Dispatch, type ReactNode } from 'react';
 import { validateGraph, type ValidationResult } from '../../core';
-import { editorReducer, initialState, type EditorAction, type EditorState } from './editorReducer';
+import { editorReducer, initialState, sameProgram, type EditorAction, type EditorState } from './editorReducer';
+import type { Graph } from '../../core';
 import { sampleGraph } from './initialGraph';
 
 interface EditorContextValue {
@@ -14,7 +15,15 @@ const EditorContext = createContext<EditorContextValue | null>(null);
 
 export function EditorProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(editorReducer, undefined, () => initialState(sampleGraph()));
-  const validation = useMemo(() => validateGraph(state.graph), [state.graph]);
+  // Positions don't affect validation: reuse the previous result while only positions change (drags).
+  const cache = useRef<{ graph: Graph; result: ValidationResult } | null>(null);
+  const validation = useMemo(() => {
+    const prev = cache.current;
+    if (prev && sameProgram(prev.graph, state.graph)) return prev.result;
+    const result = validateGraph(state.graph);
+    cache.current = { graph: state.graph, result };
+    return result;
+  }, [state.graph]);
   const value = useMemo(() => ({ state, dispatch, validation }), [state, validation]);
   return <EditorContext.Provider value={value}>{children}</EditorContext.Provider>;
 }
