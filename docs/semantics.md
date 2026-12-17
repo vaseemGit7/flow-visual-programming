@@ -1,0 +1,145 @@
+# FLOW graph semantics (schema version 1)
+
+This document is the normative definition of what a FLOW graph means. The
+implementation lives in `src/core`; the public API is exported from
+`src/core/index.ts`.
+
+## 1. Graph
+
+A graph is an immutable value:
+
+| Field | Meaning |
+|---|---|
+| `schemaVersion` | Format version (currently `1`). |
+| `metadata` | `{ name, description? }`. |
+| `variables` | Declarations `{ name, type, initial }`. `type` ∈ `number`, `string`, `boolean`. Names match `^[A-Za-z_][A-Za-z0-9_]*$` and are unique. `initial` must have the declared type. |
+| `nodes` | `{ id, type, position: {x,y}, config }`. `id` is unique and stable. `config` is a flat map of primitive values. |
+| `edges` | `{ id, kind: 'exec' \| 'data', from: {node, port}, to: {node, port} }`. Always output → input. |
+
+Ports are **not** stored in the graph. They are derived from the node's type
+(via the node registry), its config, and the declared variables.
+
+All editing operations (`addNode`, `removeNode`, `moveNode`, `updateNodeConfig`,
+`connect`, `disconnect`, `addVariable`, `updateVariable`, `removeVariable`,
+`renameGraph`) are pure functions returning a new graph. New ids are
+`n<k>` / `e<k>` where `k` is one greater than the largest existing numeric suffix,
+so the same sequence of edits always produces the same graph.
+
+## 2. Types and ports
+
+Port types: `exec`, `number`, `string`, `boolean`, `any`.
+
+* An **exec** port carries control flow. Exec connects only to exec.
+* A **data** port carries a value. A data edge from output type `S` to input
+  type `T` is allowed iff `T = any` or `S = T`. There are no implicit conversions;
+  an output of type `any` (e.g. Get Variable with an unknown variable) cannot feed a
+  concrete-typed input.
+* Numbers are IEEE doubles that must be finite. Any operation producing NaN or
+  ±Infinity is a runtime error.
+
+Occupancy rules:
+
+* A **data input** has at most one incoming edge. Data outputs may fan out.
+* An **exec output** has at most one outgoing edge (so control flow is never
+  ambiguous). Exec inputs may have many incoming edges.
+* `connect()` enforces these by **replacing** the existing edge; the validator
+  reports violations found in loaded files.
+* Data edges must not form a cycle (a node may not feed itself, directly or
+  indirectly). `connect()` refuses such an edge. Exec edges may form cycles: that
+  is how loops are written.
+
+## 3. Node types
+
+Exec nodes (run when control reaches them; one step each):
+
+| Type | Inputs | Outputs | Behaviour |
+|---|---|---|---|
+| `flow.entry` Program Entry | – | exec `next` | Start of the program. Exactly one per graph. |
+| `io.print` Print | exec `in`, `value: any` | exec `next` | Appends the value's text form to the output. |
+| `var.set` Set Variable | exec `in`, `value: <var type>` | exec `next` | `config.variable` names a declared variable; assigns `value`. |
+| `flow.branch` Branch | exec `in`, `condition: boolean` | exec `true`, exec `false` | Continues from `true` or `false`. |
+
+Pure nodes (no side effects; single output `out`):
+
+| Type | Config | Inputs | Output |
+|---|---|---|---|
+| `value.number` Number | `value: number` (finite) | – | number |
+| `value.string` String | `value: string` | – | string |
+| `math.arithmetic` Arithmetic | `op` ∈ `add sub mul div mod` | `a, b: number` | number |
+| `logic.compare` Compare | `op` ∈ `eq neq lt lte gt gte` | `a, b: number` | boolean |
+| `var.get` Get Variable | `variable: string` | – | `<var type>` |
+
+`mod` is the JavaScript remainder (result has the sign of `a`). Division or
+modulo by zero raises `DIVISION_BY_ZERO`. Text form (Print): numbers via
+JavaScript `String(n)` with `-0` printed as `0`; booleans as `true`/`false`;
+strings verbatim.
+
+## 4. Validation
+
+`validateGraph(graph)` returns `{ valid, diagnostics }`. Each diagnostic has
+`severity` (`error` | `warning`), `code`, `message`, and optionally `nodeId` / `edgeId`.
+The graph is valid iff there are no errors. Diagnostics are produced in a
+deterministic order.
+
+Errors: `DUPLICATE_NODE_ID`, `DUPLICATE_EDGE_ID`, `DUPLICATE_VARIABLE`,
+`INVALID_VARIABLE`, `UNKNOWN_NODE_TYPE`, `NO_ENTRY`, `MULTIPLE_ENTRIES`,
+`INVALID_CONFIG` (e.g. unknown op, unselected/unknown variable, non-finite constant),
+`DANGLING_EDGE`, `UNKNOWN_PORT`, `EDGE_KIND_MISMATCH`, `TYPE_MISMATCH`,
+`MULTIPLE_INPUT_EDGES`, `MULTIPLE_EXEC_EDGES`, `DATA_CYCLE`, `MISSING_INPUT`.
+
+Warnings: `UNREACHABLE` (exec node not reachable from entry); `MISSING_INPUT` on
+a node that is not *live*. A node is live if it is an exec node reachable from
+the entry, or a pure node whose value (transitively) feeds a live node. Unconnected
+inputs on live nodes are errors; on dead nodes they are warnings.
+
+## 5. Execution
+
+`createInterpreter(graph, { maxSteps = 10000 })` returns `{ getState, step, run }`.
+`runGraph(graph, options)` is shorthand for `createInterpreter(...).run()`.
+
+1. The graph is validated first. If invalid, status is `invalid`, the
+   diagnostics are attached, and nothing executes.
+2. Variables are initialised from their declarations.
+3. Control starts at the entry node. Each **step** executes one exec node:
+   a. All of its data inputs are evaluated by following data edges to pure nodes
+      and evaluating those recursively (pull / lazy evaluation).
+   b. Within a single step each pure node is evaluated at most once (memoised);
+      across steps nothing is cached, so loops see updated variables.
+   c. The node runs and names an exec output; control moves along that output's
+      edge. If the output has no edge, the program **completes**.
+4. Before each step, if `steps === maxSteps` the program stops with status
+   `step_limit` and error code `STEP_LIMIT`. A program needing exactly `maxSteps`
+   steps completes normally.
+5. Any runtime error stops execution with status `error` and a structured error
+   `{ code, message, nodeId }`. Codes: `DIVISION_BY_ZERO`, `NON_FINITE_RESULT`,
+   `TYPE_MISMATCH`, `MISSING_INPUT`, `UNKNOWN_VARIABLE`, `INVALID_CONFIG`,
+   `STEP_LIMIT`, `INTERNAL`. Output produced before the error is kept.
+
+State (`ExecutionState`): `status` (`ready` | `running` | `completed` | `error` |
+`step_limit` | `invalid`), `currentNode`, `steps`, `variables`, `output` (lines
+`{ step, nodeId, text, value }`), `trace` (entries `{ step, nodeId, nodeType,
+inputs, exitPort }`, one per executed exec node; `exitPort` is `null` for the node
+that raised an error), `error`, `diagnostics`.
+
+Execution is **deterministic**: it uses no clocks, randomness, or environment
+input. The same graph always produces identical state, output, and trace.
+
+## 6. Persistence
+
+Project file: `{ "format": "flow-project", "schemaVersion": 1, "savedAt"?: ISO string, "graph": Graph }`.
+`serializeProject(graph, savedAt?)` emits stable key order. `parseProject(text)` returns
+`Result<ProjectFile, string[]>` and runs:
+
+1. size limit (5 MB) and JSON parse;
+2. envelope check (`format` must be `"flow-project"`);
+3. version check: a missing or non-integer version, or one below 1, is rejected. A version
+   newer than supported is rejected with a message telling the user to upgrade;
+4. migrations, applied one version at a time (`MIGRATIONS[v]` upgrades v → v+1);
+5. structural shape check (types of every field, unique node/edge ids, edges
+   referencing existing nodes, finite numbers, primitive config values).
+
+Semantic problems (unknown node types, bad ports, type errors) are **not** load
+errors: the project loads and `validateGraph` reports them, so users can repair it.
+
+`ProjectStore(storageAdapter, clock?)` provides named slots: `list()`, `save(name, graph)`,
+`load(name)`, `remove(name)`. `memoryStorage()` is an in-memory adapter for tests.
