@@ -138,13 +138,13 @@ value }`), `trace` (entries `{ step, nodeId, nodeType, inputs, exitPort }`, one 
 executed exec node; `exitPort` is `null` for the node that raised an error),
 `outputDropped`, `traceDropped`, `error`, `diagnostics`.
 
-**Change in M1 (error attribution).** The first published build (`b95da0c`) evaluated
-inputs in port order. A later hardening change (`48270ae`, iterative evaluation)
+**Change in M1 (error attribution).** The first published build (`d2efc8e`) evaluated
+inputs in port order. A later hardening change (`fc6faea`, iterative evaluation)
 accidentally evaluated the *last* port first and type-checked inputs only after all
 of them were evaluated. When several inputs of one node failed, that build blamed a
 different node: 97 of 10,000 generated programs differ, always in `error.nodeId` /
 `error.message`. M1 restores and specifies the port-order rule above; the
-differential test's oracle is the `b95da0c` interpreter for that reason.
+differential test's oracle is the `d2efc8e` interpreter for that reason.
 
 **Streaming output.** The `onOutput(line)` option is called synchronously for every
 output line as it is produced, before `outputLimit` truncation, so hosts can stream
