@@ -1,0 +1,5 @@
+exit 1
+--- stdout
+--- stderr
+error MISSING_INPUT [n2]: Print: input "value" is not connected
+invalid: the program has errors and was not run

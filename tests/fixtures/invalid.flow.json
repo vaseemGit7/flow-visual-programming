@@ -1,0 +1,77 @@
+{
+  "format": "flow-project",
+  "schemaVersion": 1,
+  "graph": {
+    "schemaVersion": 1,
+    "metadata": {
+      "name": "invalid"
+    },
+    "variables": [],
+    "nodes": [
+      {
+        "id": "n1",
+        "type": "flow.entry",
+        "position": {
+          "x": 10,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "n2",
+        "type": "io.print",
+        "position": {
+          "x": 20,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "n3",
+        "type": "value.string",
+        "position": {
+          "x": 30,
+          "y": 0
+        },
+        "config": {
+          "value": "never reached"
+        }
+      },
+      {
+        "id": "n4",
+        "type": "io.print",
+        "position": {
+          "x": 40,
+          "y": 0
+        },
+        "config": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "kind": "exec",
+        "from": {
+          "node": "n1",
+          "port": "next"
+        },
+        "to": {
+          "node": "n2",
+          "port": "in"
+        }
+      },
+      {
+        "id": "e2",
+        "kind": "data",
+        "from": {
+          "node": "n3",
+          "port": "out"
+        },
+        "to": {
+          "node": "n4",
+          "port": "value"
+        }
+      }
+    ]
+  }
+}

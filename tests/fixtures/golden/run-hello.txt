@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+Hello, FLOW
+42
+--- stderr
+completed after 3 step(s)

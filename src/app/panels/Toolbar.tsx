@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { ProjectStore, parseProject, serializeProject, type SavedProjectInfo } from '../../core';
 import { useEditor } from '../state/EditorContext';
+import { MAX_STEPS_LIMIT } from '../state/editorReducer';
 import { newGraph } from '../state/initialGraph';
 
 function safeFileName(name: string): string {
@@ -9,7 +10,7 @@ function safeFileName(name: string): string {
 }
 
 export function Toolbar() {
-  const { state, dispatch } = useEditor();
+  const { state, dispatch, run, stop } = useEditor();
   const { graph, history } = state;
   const store = useMemo(() => new ProjectStore(window.localStorage), []);
   const [saved, setSaved] = useState<SavedProjectInfo[]>(() => store.list());
@@ -85,9 +86,31 @@ export function Toolbar() {
     <header className="toolbar">
       <div className="brand">FLOW</div>
       <div className="tool-group">
-        <button type="button" className="primary" data-testid="run-button" onClick={() => dispatch({ type: 'run' })} title="Run (Ctrl/Cmd+Enter)">
-          ▶ Run
-        </button>
+        {state.running ? (
+          <button type="button" className="danger" data-testid="stop-button" onClick={stop} title="Stop the running program">
+            ■ Stop
+          </button>
+        ) : (
+          <button type="button" className="primary" data-testid="run-button" onClick={run} title="Run (Ctrl/Cmd+Enter)">
+            ▶ Run
+          </button>
+        )}
+        <label className="max-steps" title="Step limit for runs">
+          <span>Max steps</span>
+          <input
+            type="number"
+            min={1}
+            max={MAX_STEPS_LIMIT}
+            step={1000}
+            data-testid="max-steps-input"
+            defaultValue={state.maxSteps}
+            key={state.maxSteps}
+            onBlur={(e) => dispatch({ type: 'setMaxSteps', maxSteps: Number(e.currentTarget.value) })}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur();
+            }}
+          />
+        </label>
       </div>
       <div className="tool-group">
         <button

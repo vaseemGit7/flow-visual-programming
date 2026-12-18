@@ -1,0 +1,5 @@
+exit 2
+--- stdout
+--- stderr
+Cannot load tests/fixtures/future-version.flow.json:
+  This project uses schema version 99, but this version of FLOW supports up to 1. Open it with a newer FLOW release.

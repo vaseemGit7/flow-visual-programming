@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+Cannot read tests/fixtures/does-not-exist.flow.json: <io error>

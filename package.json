@@ -9,7 +9,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.core.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "bench": "vitest bench --run",
+    "build:cli": "vite build --config vite.cli.config.ts",
+    "flow": "npm run -s build:cli && node dist/cli/flow.mjs"
   },
   "license": "UNLICENSED",
   "dependencies": {

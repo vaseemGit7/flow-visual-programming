@@ -1,0 +1,10 @@
+exit 2
+--- stdout
+--- stderr
+Unknown command "compile"
+
+Usage:
+  flow validate <file.flow.json>
+  flow run <file.flow.json> [--max-steps N] [--trace]
+
+Exit codes: 0 ok, 1 invalid program or runtime error, 2 usage or load error.

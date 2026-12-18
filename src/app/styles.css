@@ -747,3 +747,38 @@ tr.clickable:hover {
 
 .crash { padding: 32px; color: #e6e6e6; font-family: system-ui, sans-serif; }
 .crash pre { background: #2a1a1a; color: #ff9b9b; padding: 12px; border-radius: 6px; white-space: pre-wrap; }
+
+/* Run / Stop and step limit */
+.toolbar button.danger[data-testid='stop-button'] {
+  background: #8a2533;
+  border-color: #b0354a;
+  color: #fff;
+  font-weight: 600;
+  min-width: 64px;
+}
+.max-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+  color: var(--muted, #9aa0aa);
+  font-size: 12px;
+}
+.max-steps input {
+  width: 92px;
+}
+.related-list {
+  margin: 2px 0 0 18px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 11px;
+}
+.related-list button {
+  height: auto;
+  padding: 0 4px;
+  font-size: 11px;
+}
+.status-running { color: #8ab4ff; }
+.status-stopped { color: #f0b35a; }
+.problem .related-list { grid-column: 2 / -1; margin-left: 0; }

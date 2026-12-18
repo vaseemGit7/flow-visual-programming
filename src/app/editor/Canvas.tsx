@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { checkConnection, type PortDef, type PortRef, type PortType } from '../../core';
+import { connectableInputs, type PortDef, type PortRef, type PortType } from '../../core';
 import { useEditor } from '../state/EditorContext';
 import { INITIAL_VIEWPORT, sameProgram } from '../state/editorReducer';
 import { PORT_COLORS } from './colors';
@@ -270,11 +270,18 @@ export function Canvas() {
 
   // ------------------------------------------------------------ render
 
-  const canAcceptFor = useCallback(
-    (nodeId: string) =>
-      wire ? (portId: string) => checkConnection(graph, wire.from, { node: nodeId, port: portId }).ok : undefined,
-    [wire, graph],
-  );
+  // Compute the acceptable inputs once per wire source (not per pointer move), and
+  // hand each node a stable predicate so memoised NodeViews don't re-render.
+  const wireFromNode = wire?.from.node;
+  const wireFromPort = wire?.from.port;
+  const acceptors = useMemo(() => {
+    if (wireFromNode === undefined || wireFromPort === undefined) return null;
+    const ok = connectableInputs(graph, { node: wireFromNode, port: wireFromPort });
+    const byNode = new Map<string, (portId: string) => boolean>();
+    for (const n of graph.nodes) byNode.set(n.id, (portId: string) => ok.has(`${n.id}:${portId}`));
+    return byNode;
+  }, [wireFromNode, wireFromPort, graph]);
+  const canAcceptFor = (nodeId: string) => acceptors?.get(nodeId);
 
   const wireStart = wire ? (() => {
     const l = layouts.get(wire.from.node);

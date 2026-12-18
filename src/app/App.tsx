@@ -12,13 +12,13 @@ function isTextEntry(target: EventTarget | null): boolean {
 }
 
 function useShortcuts() {
-  const { dispatch } = useEditor();
+  const { dispatch, run } = useEditor();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key === 'Enter') {
         e.preventDefault();
-        dispatch({ type: 'run' });
+        run();
         return;
       }
       // Inside text fields, keep the browser's own editing and undo behaviour.
@@ -37,7 +37,7 @@ function useShortcuts() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dispatch]);
+  }, [dispatch, run]);
 }
 
 function StatusBar() {

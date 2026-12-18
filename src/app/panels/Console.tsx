@@ -1,5 +1,5 @@
-import { memo, useCallback } from 'react';
-import { builtinRegistry, formatValue, type Diagnostic, type ExecutionState, type Graph, type Value } from '../../core';
+import { memo, useCallback, useMemo } from 'react';
+import { builtinRegistry, formatValue, type Diagnostic, type ExecutionState, type Graph, type Location, type OutputLine, type TraceEntry, type Value } from '../../core';
 import { useEditor } from '../state/EditorContext';
 import { sameProgram, type EditorAction } from '../state/editorReducer';
 
@@ -17,12 +17,73 @@ const show = (v: Value) => (typeof v === 'string' ? JSON.stringify(v) : formatVa
 
 type Select = (nodeId: string | undefined, edgeId?: string) => void;
 
+/** Select whatever a diagnostic location points at (variables and the graph show in the inspector with nothing selected). */
+function selectLocation(select: Select, loc: Location): void {
+  if (loc.kind === 'node' || loc.kind === 'port') select(loc.nodeId);
+  else if (loc.kind === 'edge') select(undefined, loc.edgeId);
+}
+
+function describeLocation(loc: Location): string {
+  switch (loc.kind) {
+    case 'node':
+      return loc.nodeId;
+    case 'port':
+      return `${loc.nodeId}.${loc.port}`;
+    case 'edge':
+      return loc.edgeId;
+    case 'variable':
+      return `variable ${loc.name}`;
+    case 'graph':
+      return 'program';
+  }
+}
+
+/**
+ * What the console shows of a run: bounded slices plus counts. Panels receive
+ * this small object instead of the full ExecutionState, so re-rendering during a
+ * long run never walks 100,000-entry arrays (React's dev tooling diffs props).
+ */
+interface RunView {
+  readonly status: ExecutionState['status'];
+  readonly steps: number;
+  readonly error: ExecutionState['error'];
+  readonly variables: ExecutionState['variables'];
+  /** First CONSOLE_ROW_LIMIT retained output lines. */
+  readonly outputRows: readonly OutputLine[];
+  readonly outputRetained: number;
+  readonly outputDropped: number;
+  /** Last CONSOLE_ROW_LIMIT retained trace entries. */
+  readonly traceRows: readonly TraceEntry[];
+  readonly traceRetained: number;
+  readonly traceDropped: number;
+}
+
+function toRunView(run: ExecutionState): RunView {
+  const output = run.output;
+  const trace = run.trace;
+  return {
+    status: run.status,
+    steps: run.steps,
+    error: run.error,
+    variables: run.variables,
+    outputRows: output.slice(0, CONSOLE_ROW_LIMIT),
+    outputRetained: output.length,
+    outputDropped: run.outputDropped,
+    traceRows: trace.slice(Math.max(0, trace.length - CONSOLE_ROW_LIMIT)),
+    traceRetained: trace.length,
+    traceDropped: run.traceDropped,
+  };
+}
+
 /** Output, live problems and the execution trace, side by side. */
 export function Console() {
   const { state, dispatch, validation } = useEditor();
   const { lastRun, lastRunGraph, graph } = state;
-  const stale = lastRun !== null && !sameProgram(lastRunGraph, graph);
+  const stale = lastRun !== null && !state.running && !sameProgram(lastRunGraph, graph);
+  // 'stopped' is an editor-level status: the user interrupted a run that had not finished.
+  const runStatus = state.runStopped ? 'stopped' : (lastRun?.status ?? 'idle');
   const select = useSelect(graph, dispatch);
+  const view = useMemo(() => (lastRun ? toRunView(lastRun) : null), [lastRun]);
   const errors = validation.diagnostics.filter((d) => d.severity === 'error').length;
   const warnings = validation.diagnostics.length - errors;
 
@@ -31,18 +92,18 @@ export function Console() {
       <div className="console-col">
         <div className="console-head">
           <span>Output</span>
-          <span className={`run-status status-${lastRun?.status ?? 'idle'}`} data-testid="run-status">
-            {lastRun?.status ?? 'idle'}
+          <span className={`run-status status-${runStatus}`} data-testid="run-status">
+            {runStatus}
           </span>
-          {lastRun && <span className="muted">{lastRun.steps} steps</span>}
+          {view && <span className="muted">{view.steps} steps</span>}
           {stale && (
             <span className="count count-warning" title="The graph changed since this run" data-testid="run-stale">
               outdated
             </span>
           )}
         </div>
-        {lastRun ? (
-          <OutputPane run={lastRun} runGraph={lastRunGraph} errors={errors} select={select} />
+        {view ? (
+          <OutputPane run={view} runGraph={lastRunGraph} errors={errors} select={select} />
         ) : (
           <div className="console-body mono">
             <div className="muted">Press Run to execute the program.</div>
@@ -62,9 +123,9 @@ export function Console() {
       <div className="console-col">
         <div className="console-head">
           <span>Trace</span>
-          {lastRun && <span className="muted">{lastRun.trace.length} entries</span>}
+          {view && <span className="muted">{view.traceRetained + view.traceDropped} entries</span>}
         </div>
-        <TracePane run={lastRun} runGraph={lastRunGraph} select={select} />
+        <TracePane run={view} runGraph={lastRunGraph} select={select} />
       </div>
     </section>
   );
@@ -85,13 +146,13 @@ function useSelect(graph: Graph, dispatch: (a: EditorAction) => void): Select {
 }
 
 const OutputPane = memo(function OutputPane(props: {
-  run: ExecutionState;
+  run: RunView;
   runGraph: Graph | null;
   errors: number;
   select: Select;
 }) {
   const { run, runGraph, errors, select } = props;
-  const shown = run.output.slice(0, CONSOLE_ROW_LIMIT);
+  const shown = run.outputRows;
   const vars = Object.entries(run.variables);
   return (
     <div className="console-body mono">
@@ -107,6 +168,9 @@ const OutputPane = memo(function OutputPane(props: {
         </div>
       )}
       {run.status === 'invalid' && <div className="muted">Not executed: the graph has {errors} error(s). See Problems.</div>}
+      {run.outputDropped > 0 && (
+        <div className="muted">… {run.outputDropped} earlier lines dropped (output limit)</div>
+      )}
       {shown.map((line, i) => (
         <div key={i} className="output-row">
           <span className="gutter">{line.step}</span>
@@ -115,8 +179,8 @@ const OutputPane = memo(function OutputPane(props: {
           </span>
         </div>
       ))}
-      {run.output.length > shown.length && (
-        <div className="muted">… {run.output.length - shown.length} more lines not shown</div>
+      {run.outputRetained > shown.length && (
+        <div className="muted">… {run.outputRetained - shown.length} more lines not shown</div>
       )}
       {vars.length > 0 && (
         <div className="final-vars">
@@ -150,6 +214,25 @@ const ProblemList = memo(function ProblemList(props: { diagnostics: readonly Dia
             {d.code}
             {d.nodeId ? ` · ${d.nodeId}` : ''}
           </span>
+          {d.related.length > 0 && (
+            <div className="related-list" data-testid="problem-related">
+              {d.related.slice(0, 8).map((r, j) => (
+                <button
+                  key={j}
+                  type="button"
+                  className="link"
+                  title={describeLocation(r.location)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    selectLocation(select, r.location);
+                  }}
+                >
+                  {r.label} · {describeLocation(r.location)}
+                </button>
+              ))}
+              {d.related.length > 8 && <span className="muted">+{d.related.length - 8} more</span>}
+            </div>
+          )}
         </div>
       ))}
       {diagnostics.length > CONSOLE_ROW_LIMIT && (
@@ -160,20 +243,22 @@ const ProblemList = memo(function ProblemList(props: { diagnostics: readonly Dia
 });
 
 /** Shows the last CONSOLE_ROW_LIMIT trace entries (the end of a run is usually what matters). */
-const TracePane = memo(function TracePane(props: { run: ExecutionState | null; runGraph: Graph | null; select: Select }) {
+const TracePane = memo(function TracePane(props: { run: RunView | null; runGraph: Graph | null; select: Select }) {
   const { run, runGraph, select } = props;
-  if (!run || run.trace.length === 0) {
+  if (!run || run.traceRows.length === 0) {
     return (
       <div className="console-body">
         <div className="muted">No trace yet.</div>
       </div>
     );
   }
-  const hidden = Math.max(0, run.trace.length - CONSOLE_ROW_LIMIT);
-  const rows = run.trace.slice(hidden);
+  const hidden = run.traceRetained - run.traceRows.length;
+  const rows = run.traceRows;
   return (
     <div className="console-body">
-      {hidden > 0 && <div className="muted">… first {hidden} steps not shown</div>}
+      {hidden + run.traceDropped > 0 && (
+        <div className="muted">… first {hidden + run.traceDropped} steps not shown</div>
+      )}
       <table className="trace">
         <thead>
           <tr>

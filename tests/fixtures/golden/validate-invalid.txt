@@ -1,0 +1,6 @@
+exit 1
+--- stdout
+error MISSING_INPUT [n2]: Print: input "value" is not connected
+warning UNREACHABLE [n4]: Print is never reached from Program Entry
+invalid: 1 error(s), 1 warning(s)
+--- stderr

@@ -97,25 +97,34 @@ inputs on live nodes are errors; on dead nodes they are warnings.
 
 ## 5. Execution
 
-`createInterpreter(graph, { maxSteps = 10000 })` returns `{ getState, step, run }`.
-`maxSteps` must be a positive integer (otherwise `createInterpreter` throws `RangeError`).
+`createInterpreter(graph, options)` returns `{ getState, step, runFor, run, isFinished }`.
 `runGraph(graph, options)` is shorthand for `createInterpreter(...).run()`.
+Options: `maxSteps` (default 10,000), `traceLimit` (default 100,000), `outputLimit`
+(default 100,000), `registry`. Each must be a positive integer, otherwise
+`createInterpreter` throws `RangeError`.
 
 1. The graph is validated first. If invalid, status is `invalid`, the
    diagnostics are attached, and nothing executes.
 2. Variables are initialised from their declarations.
 3. Control starts at the entry node. Each **step** executes one exec node:
-   a. All of its data inputs are evaluated by following data edges to pure nodes
-      and evaluating those recursively (pull / lazy evaluation).
-   b. Within a single step each pure node is evaluated at most once (memoised);
+   a. **Evaluation order.** The node's data inputs are evaluated in **port order**
+      (the order of the node definition's inputs). Each input is evaluated
+      **depth-first**: a pure node's own inputs are evaluated, in port order,
+      before the node itself (pull / lazy evaluation).
+   b. Each input value is type-checked against the consuming port **immediately
+      after it is produced**, and a mismatch is attributed to the consuming node.
+      Consequently, when several inputs would fail, the reported error is the one
+      reached first in this order.
+   c. Within a single step each pure node is evaluated at most once (memoised);
       across steps nothing is cached, so loops see updated variables. Evaluation
       uses an explicit work stack, so data-chain depth is not limited by the host's
       call stack (validation is likewise iterative).
-   c. The node runs and names an exec output; control moves along that output's
+   d. The node runs and names an exec output; control moves along that output's
       edge. If the output has no edge, the program **completes**.
 4. Before each step, if `steps === maxSteps` the program stops with status
    `step_limit` and error code `STEP_LIMIT`. A program needing exactly `maxSteps`
-   steps completes normally.
+   steps completes normally. `runFor(n)` executes at most `n` steps and returns the
+   state; calling it repeatedly is equivalent to `run()`.
 5. Any runtime error stops execution with status `error` and a structured error
    `{ code, message, nodeId }`. Codes: `DIVISION_BY_ZERO`, `NON_FINITE_RESULT`,
    `TYPE_MISMATCH`, `MISSING_INPUT`, `UNKNOWN_VARIABLE`, `INVALID_CONFIG`,
@@ -123,10 +132,20 @@ inputs on live nodes are errors; on dead nodes they are warnings.
    implementation that returns an exit port it does not declare raises `INTERNAL`.
 
 State (`ExecutionState`): `status` (`ready` | `running` | `completed` | `error` |
-`step_limit` | `invalid`), `currentNode`, `steps`, `variables`, `output` (lines
-`{ step, nodeId, text, value }`), `trace` (entries `{ step, nodeId, nodeType,
-inputs, exitPort }`, one per executed exec node; `exitPort` is `null` for the node
-that raised an error), `error`, `diagnostics`.
+`step_limit` | `invalid`), `currentNode` (the node the next step will execute;
+`null` once finished), `steps`, `variables`, `output` (lines `{ step, nodeId, text,
+value }`), `trace` (entries `{ step, nodeId, nodeType, inputs, exitPort }`, one per
+executed exec node; `exitPort` is `null` for the node that raised an error),
+`outputDropped`, `traceDropped`, `error`, `diagnostics`.
+
+**Bounded logs.** `output` and `trace` keep only the most recent `outputLimit` /
+`traceLimit` entries; `outputDropped` / `traceDropped` count the entries discarded
+from the start. Step numbers inside entries are unaffected.
+
+**Snapshots.** Every state returned by `getState`, `step`, `runFor` or `run` is an
+immutable snapshot: continuing execution never changes a state already returned.
+Taking a snapshot costs O(number of variables); `output` and `trace` are copied
+lazily when first read.
 
 Execution is **deterministic**: it uses no clocks, randomness, or environment
 input. The same graph always produces identical state, output, and trace.

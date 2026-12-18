@@ -1,0 +1,268 @@
+{
+  "format": "flow-project",
+  "schemaVersion": 1,
+  "graph": {
+    "schemaVersion": 1,
+    "metadata": {
+      "name": "loop"
+    },
+    "variables": [
+      {
+        "name": "i",
+        "type": "number",
+        "initial": 0
+      }
+    ],
+    "nodes": [
+      {
+        "id": "n1",
+        "type": "flow.entry",
+        "position": {
+          "x": 10,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "n2",
+        "type": "var.get",
+        "position": {
+          "x": 20,
+          "y": 0
+        },
+        "config": {
+          "variable": "i"
+        }
+      },
+      {
+        "id": "n3",
+        "type": "value.number",
+        "position": {
+          "x": 30,
+          "y": 0
+        },
+        "config": {
+          "value": 5
+        }
+      },
+      {
+        "id": "n4",
+        "type": "logic.compare",
+        "position": {
+          "x": 40,
+          "y": 0
+        },
+        "config": {
+          "op": "lt"
+        }
+      },
+      {
+        "id": "n5",
+        "type": "flow.branch",
+        "position": {
+          "x": 50,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "n6",
+        "type": "var.get",
+        "position": {
+          "x": 60,
+          "y": 0
+        },
+        "config": {
+          "variable": "i"
+        }
+      },
+      {
+        "id": "n7",
+        "type": "io.print",
+        "position": {
+          "x": 70,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "n8",
+        "type": "var.get",
+        "position": {
+          "x": 80,
+          "y": 0
+        },
+        "config": {
+          "variable": "i"
+        }
+      },
+      {
+        "id": "n9",
+        "type": "value.number",
+        "position": {
+          "x": 90,
+          "y": 0
+        },
+        "config": {
+          "value": 1
+        }
+      },
+      {
+        "id": "n10",
+        "type": "math.arithmetic",
+        "position": {
+          "x": 100,
+          "y": 0
+        },
+        "config": {
+          "op": "add"
+        }
+      },
+      {
+        "id": "n11",
+        "type": "var.set",
+        "position": {
+          "x": 110,
+          "y": 0
+        },
+        "config": {
+          "variable": "i"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "kind": "data",
+        "from": {
+          "node": "n2",
+          "port": "out"
+        },
+        "to": {
+          "node": "n4",
+          "port": "a"
+        }
+      },
+      {
+        "id": "e2",
+        "kind": "data",
+        "from": {
+          "node": "n3",
+          "port": "out"
+        },
+        "to": {
+          "node": "n4",
+          "port": "b"
+        }
+      },
+      {
+        "id": "e3",
+        "kind": "data",
+        "from": {
+          "node": "n4",
+          "port": "out"
+        },
+        "to": {
+          "node": "n5",
+          "port": "condition"
+        }
+      },
+      {
+        "id": "e4",
+        "kind": "data",
+        "from": {
+          "node": "n6",
+          "port": "out"
+        },
+        "to": {
+          "node": "n7",
+          "port": "value"
+        }
+      },
+      {
+        "id": "e5",
+        "kind": "data",
+        "from": {
+          "node": "n8",
+          "port": "out"
+        },
+        "to": {
+          "node": "n10",
+          "port": "a"
+        }
+      },
+      {
+        "id": "e6",
+        "kind": "data",
+        "from": {
+          "node": "n9",
+          "port": "out"
+        },
+        "to": {
+          "node": "n10",
+          "port": "b"
+        }
+      },
+      {
+        "id": "e7",
+        "kind": "data",
+        "from": {
+          "node": "n10",
+          "port": "out"
+        },
+        "to": {
+          "node": "n11",
+          "port": "value"
+        }
+      },
+      {
+        "id": "e8",
+        "kind": "exec",
+        "from": {
+          "node": "n1",
+          "port": "next"
+        },
+        "to": {
+          "node": "n5",
+          "port": "in"
+        }
+      },
+      {
+        "id": "e9",
+        "kind": "exec",
+        "from": {
+          "node": "n5",
+          "port": "true"
+        },
+        "to": {
+          "node": "n7",
+          "port": "in"
+        }
+      },
+      {
+        "id": "e10",
+        "kind": "exec",
+        "from": {
+          "node": "n7",
+          "port": "next"
+        },
+        "to": {
+          "node": "n11",
+          "port": "in"
+        }
+      },
+      {
+        "id": "e11",
+        "kind": "exec",
+        "from": {
+          "node": "n11",
+          "port": "next"
+        },
+        "to": {
+          "node": "n5",
+          "port": "in"
+        }
+      }
+    ]
+  }
+}

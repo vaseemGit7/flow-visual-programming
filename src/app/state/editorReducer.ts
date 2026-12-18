@@ -11,9 +11,9 @@ import {
   removeNode,
   removeVariable,
   renameGraph,
-  runGraph,
   updateNodeConfig,
   updateVariable,
+  DEFAULT_MAX_STEPS,
   type ExecutionState,
   type Graph,
   type PortRef,
@@ -43,6 +43,14 @@ export interface EditorState {
   readonly lastRun: ExecutionState | null;
   /** The graph `lastRun` executed. Compare with `sameProgram` to know if results are stale. */
   readonly lastRunGraph: Graph | null;
+  /** True while a run is executing in slices (see state/runner.ts). */
+  readonly running: boolean;
+  /** Identifies the current run; progress from an older or cancelled run is ignored. */
+  readonly runId: number;
+  /** True if the last run was stopped by the user before finishing. */
+  readonly runStopped: boolean;
+  /** Step limit used for runs. */
+  readonly maxSteps: number;
   readonly message: Message | null;
   /** Graph as last saved/opened; `graph !== cleanGraph` means unsaved changes. */
   readonly cleanGraph: Graph;
@@ -72,10 +80,15 @@ export type EditorAction =
   | { type: 'select'; selection: Selection }
   | { type: 'setViewport'; viewport: Viewport }
   | { type: 'setCanvasSize'; size: Size }
-  | { type: 'run' }
+  | { type: 'runStarted'; runId: number; state: ExecutionState }
+  | { type: 'runProgress'; runId: number; state: ExecutionState }
+  | { type: 'runFinished'; runId: number; state: ExecutionState; stopped: boolean }
+  | { type: 'setMaxSteps'; maxSteps: number }
   | { type: 'message'; text: string; kind?: 'info' | 'error' }
   | { type: 'replaceGraph'; graph: Graph; clean: boolean; message: string }
   | { type: 'markSaved'; message: string };
+
+export const MAX_STEPS_LIMIT = 10_000_000;
 
 export const INITIAL_VIEWPORT: Viewport = { x: 0, y: 0, zoom: 1 };
 
@@ -87,6 +100,10 @@ export function initialState(graph: Graph): EditorState {
     history: emptyHistory,
     lastRun: null,
     lastRunGraph: null,
+    running: false,
+    runId: 0,
+    runStopped: false,
+    maxSteps: DEFAULT_MAX_STEPS,
     message: null,
     cleanGraph: graph,
     coalesceKey: null,
@@ -128,7 +145,16 @@ export function sameProgram(a: Graph | null, b: Graph | null): boolean {
 }
 
 /** Actions that only touch view state and may happen in the middle of a drag. */
-const VIEW_ACTIONS = new Set<EditorAction['type']>(['dragMove', 'dragEnd', 'setViewport', 'setCanvasSize', 'message', 'select']);
+const VIEW_ACTIONS = new Set<EditorAction['type']>([
+  'dragMove',
+  'dragEnd',
+  'setViewport',
+  'setCanvasSize',
+  'message',
+  'select',
+  'runProgress',
+  'setMaxSteps',
+]);
 
 /** Record the in-progress drag (if any) as one history entry and end it. */
 function finishDrag(state: EditorState): EditorState {
@@ -236,15 +262,41 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       return { ...state, viewport: action.viewport };
     case 'setCanvasSize':
       return { ...state, canvasSize: action.size };
-    case 'run': {
-      const result = runGraph(state.graph);
-      const text =
-        result.status === 'completed'
+    case 'runStarted':
+      return withMessage(
+        {
+          ...state,
+          lastRun: action.state,
+          lastRunGraph: state.graph,
+          running: true,
+          runId: action.runId,
+          runStopped: false,
+          coalesceKey: null,
+        },
+        'Running…',
+      );
+    case 'runProgress':
+      return state.running && action.runId === state.runId ? { ...state, lastRun: action.state } : state;
+    case 'runFinished': {
+      if (!state.running || action.runId !== state.runId) return state;
+      const result = action.state;
+      const text = action.stopped
+        ? `Run stopped by user after ${result.steps} step${result.steps === 1 ? '' : 's'}`
+        : result.status === 'completed'
           ? `Run completed in ${result.steps} step${result.steps === 1 ? '' : 's'}`
           : result.status === 'invalid'
             ? 'Graph has errors; fix the problems before running'
             : `Run stopped: ${result.error?.message ?? result.status}`;
-      return withMessage({ ...state, lastRun: result, lastRunGraph: state.graph, coalesceKey: null }, text, result.status === 'completed' ? 'info' : 'error');
+      return withMessage(
+        { ...state, lastRun: result, running: false, runStopped: action.stopped },
+        text,
+        result.status === 'completed' && !action.stopped ? 'info' : 'error',
+      );
+    }
+    case 'setMaxSteps': {
+      const n = Math.round(action.maxSteps);
+      if (!Number.isFinite(n) || n < 1) return state;
+      return { ...state, maxSteps: Math.min(n, MAX_STEPS_LIMIT) };
     }
     case 'message':
       return withMessage(state, action.text, action.kind);
@@ -257,6 +309,8 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
           selection: null,
           lastRun: null,
           lastRunGraph: null,
+          running: false,
+          runStopped: false,
           viewport: INITIAL_VIEWPORT,
           addCount: 0,
           cleanGraph: action.clean ? action.graph : state.cleanGraph,

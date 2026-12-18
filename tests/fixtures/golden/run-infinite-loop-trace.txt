@@ -1,0 +1,15 @@
+exit 1
+--- stdout
+0
+1
+--- stderr
+trace 1 n1 flow.entry -> next
+trace 2 n5 flow.branch (condition=true) -> true
+trace 3 n7 io.print (value=0) -> next
+trace 4 n11 var.set (value=1) -> next
+trace 5 n5 flow.branch (condition=true) -> true
+trace 6 n7 io.print (value=1) -> next
+trace 7 n11 var.set (value=2) -> next
+trace 8 n5 flow.branch (condition=true) -> true
+step_limit: STEP_LIMIT Execution stopped after 8 steps at n7
+step_limit after 8 step(s); i=2

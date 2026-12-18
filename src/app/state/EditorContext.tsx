@@ -1,14 +1,19 @@
-import { createContext, useContext, useMemo, useReducer, useRef, type Dispatch, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useReducer, useRef, type Dispatch, type ReactNode } from 'react';
 import { validateGraph, type ValidationResult } from '../../core';
 import { editorReducer, initialState, sameProgram, type EditorAction, type EditorState } from './editorReducer';
 import type { Graph } from '../../core';
 import { sampleGraph } from './initialGraph';
+import { useRunner } from './runner';
 
 interface EditorContextValue {
   readonly state: EditorState;
   readonly dispatch: Dispatch<EditorAction>;
   /** Live validation of the current graph. */
   readonly validation: ValidationResult;
+  /** Start running the current graph (in slices; see runner.ts). */
+  readonly run: () => void;
+  /** Stop the current run, keeping its partial results. */
+  readonly stop: () => void;
 }
 
 const EditorContext = createContext<EditorContextValue | null>(null);
@@ -24,7 +29,14 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     cache.current = { graph: state.graph, result };
     return result;
   }, [state.graph]);
-  const value = useMemo(() => ({ state, dispatch, validation }), [state, validation]);
+  const runner = useRunner(dispatch, state.running);
+  const latest = useRef(state);
+  latest.current = state;
+  const run = useCallback(() => runner.start(latest.current.graph, latest.current.maxSteps), [runner]);
+  const value = useMemo(
+    () => ({ state, dispatch, validation, run, stop: runner.stop }),
+    [state, validation, run, runner.stop],
+  );
   return <EditorContext.Provider value={value}>{children}</EditorContext.Provider>;
 }
 

@@ -7,6 +7,7 @@ export * from './nodes/builtins';
 export * from './nodes/registry';
 export * from './validation/connection';
 export * from './validation/graph';
+export * from './analysis';
 export * from './runtime/errors';
 export * from './runtime/values';
 export * from './runtime/interpreter';
