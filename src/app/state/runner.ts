@@ -3,10 +3,11 @@
  * can stop a long run. The interpreter itself is the pure core machine; this
  * module only schedules it.
  *
- * Slices are scheduled as macrotasks through a MessageChannel, not with
- * requestAnimationFrame: rAF is throttled (to ~1 Hz) for background tabs and
- * some embedded views, which made long runs crawl. Between tasks the browser
- * still handles input and paints, so Stop stays responsive.
+ * Slices are scheduled with scheduler.postTask({ priority: 'user-visible' })
+ * where available (pending input runs first, so Stop is handled between
+ * slices), falling back to MessageChannel macrotasks. requestAnimationFrame is
+ * not used: it is throttled (to ~1 Hz) in background tabs and some embedded
+ * views, which made long runs crawl.
  */
 import { useCallback, useEffect, useRef, type Dispatch } from 'react';
 import { createInterpreter, type Graph, type Interpreter } from '../../core';

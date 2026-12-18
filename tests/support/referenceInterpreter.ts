@@ -1,8 +1,8 @@
 /**
  * REFERENCE INTERPRETER — test oracle only, never used by the product.
  *
- * This is the original recursive FLOW interpreter from commit b95da0c
- * (`git show b95da0c:src/core/runtime/interpreter.ts`), kept as an
+ * This is the original recursive FLOW interpreter from commit d2efc8e
+ * (`git show d2efc8e:src/core/runtime/interpreter.ts`), kept as an
  * independent, obviously-correct implementation of docs/semantics.md §5 so the
  * differential test (tests/unit/differential.test.ts) can compare the
  * optimised execution Machine against it on thousands of generated programs.
@@ -17,7 +17,7 @@
  *     quadratic and too slow for 10,000 programs). Observable results are
  *     identical.
  *
- * NOTE: this is deliberately NOT the interpreter on `main` before M1 (48270ae),
+ * NOTE: this is deliberately NOT the interpreter on `main` before M1 (fc6faea),
  * which evaluated inputs in reverse port order by accident and so blames a
  * different node in ~1% of multi-failure programs. docs/semantics.md §5 defines
  * port order; this oracle implements it.

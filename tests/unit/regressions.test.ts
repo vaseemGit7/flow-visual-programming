@@ -1,4 +1,4 @@
-/** Regressions for issues found in the senior review. */
+/** Regression tests: deep graphs, id overflow, UTF-8 import size, node contract checks, no-op edits, index cache and log slicing. */
 import { describe, expect, it } from 'vitest';
 import {
   addNode, createGraph, nextId, parseProject, runGraph, serializeProject, utf8Length, validateGraph,

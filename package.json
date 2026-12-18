@@ -12,10 +12,13 @@
     "test:e2e": "playwright test",
     "bench": "vitest bench --run --reporter=verbose",
     "build:cli": "vite build --config vite.cli.config.ts",
-    "flow": "npm run -s build:cli && node dist/cli/flow.mjs",
+    "flow": "vite build --config vite.cli.config.ts --logLevel warn && node dist/cli/flow.mjs",
     "perf": "vite build --config vite.perf.config.ts && node --expose-gc dist/perf/perf.mjs"
   },
   "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22"
+  },
   "dependencies": {
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

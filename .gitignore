@@ -1,6 +1,28 @@
+# Dependencies
 node_modules/
+
+# Build, test and profiling output
 dist/
+coverage/
 test-results/
 playwright-report/
+.vite/
+*.tsbuildinfo
+*.cpuprofile
 *.log
+
+# Environment (no variables are required; keep real values out of git)
+.env
+.env.*
+!.env.example
+
+# OS and editor files
 .DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
+
+# Local tool configuration
+.claude/
