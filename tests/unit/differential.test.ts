@@ -74,6 +74,29 @@ describe('differential: Machine vs reference interpreter', () => {
     }
   }, 60_000);
 
+  it('wider corpus: deep expressions, dead code, varied step limits, tiny log limits (seeds 20001..22000)', () => {
+    const STEP_LIMITS = [1, 2, 3, 17, 200, 500, 1000] as const;
+    let deadSeen = 0;
+    for (let seed = 20_001; seed <= 22_000; seed++) {
+      const g = generateProgram(seed, { maxDepth: 6, maxExec: 20, deadNodes: 0.4 });
+      if (g.nodes.length > 0 && runGraph(g, { maxSteps: 1 }).diagnostics.some((d) => d.code === 'UNREACHABLE')) deadSeen++;
+      const maxSteps = STEP_LIMITS[seed % STEP_LIMITS.length]!;
+      const traceLimit = 1 + (seed % 5);
+      const outputLimit = 1 + ((seed >> 3) % 5);
+      const actual = runGraph(g, { maxSteps, traceLimit, outputLimit });
+      const expected = referenceRun(g, { maxSteps });
+      const label = `seed ${seed} (maxSteps ${maxSteps}, traceLimit ${traceLimit}, outputLimit ${outputLimit})`;
+      // Bounded logs must be exactly the tail of the unbounded reference logs.
+      const tail = <T,>(xs: readonly T[], n: number) => xs.slice(Math.max(0, xs.length - n));
+      const a = { ...comparable(actual), output: actual.output, trace: actual.trace };
+      const b = { ...comparable(expected), output: tail(expected.output, outputLimit), trace: tail(expected.trace, traceLimit) };
+      if (!isDeepStrictEqual(a, b)) expect(a, label).toEqual(b);
+      expect(actual.outputDropped, label).toBe(expected.output.length - actual.output.length);
+      expect(actual.traceDropped, label).toBe(expected.trace.length - actual.trace.length);
+    }
+    expect(deadSeen).toBeGreaterThan(200);
+  }, 120_000);
+
   it('generated corpus covers every outcome', () => {
     process.stdout.write(
       `[differential] statuses ${JSON.stringify(statusCounts)} runtime errors ${JSON.stringify(errorCounts)}\n`,

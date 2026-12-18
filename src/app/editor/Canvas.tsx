@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { connectableInputs, type PortDef, type PortRef, type PortType } from '../../core';
+import { connectableInputs, logSlice, type PortDef, type PortRef, type PortType } from '../../core';
 import { useEditor } from '../state/EditorContext';
 import { INITIAL_VIEWPORT, sameProgram } from '../state/editorReducer';
 import { PORT_COLORS } from './colors';
@@ -32,6 +32,9 @@ function blurActiveInput() {
   const el = document.activeElement;
   if (el instanceof HTMLElement && el.matches('input, textarea, select')) el.blur();
 }
+
+/** How many of the latest trace entries mark nodes as executed. */
+const EXECUTED_HIGHLIGHT_WINDOW = 20_000;
 
 export function Canvas() {
   const { state, dispatch, validation } = useEditor();
@@ -78,7 +81,11 @@ export function Canvas() {
     return { byNode, edges };
   }, [validation]);
 
-  const executed = useMemo(() => new Set(lastRun?.trace.map((t) => t.nodeId) ?? []), [lastRun]);
+  // Nodes executed in the most recent part of the run (bounded, never copies the whole trace).
+  const executed = useMemo(
+    () => new Set(lastRun ? logSlice(lastRun, 'trace', -EXECUTED_HIGHLIGHT_WINDOW).map((t) => t.nodeId) : []),
+    [lastRun],
+  );
   const runtimeErrorNode = lastRun?.error?.nodeId ?? null;
 
   // ------------------------------------------------------------ coordinates

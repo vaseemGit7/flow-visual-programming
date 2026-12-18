@@ -7,7 +7,8 @@
  * closes a cycle (the target of a back edge), in discovery order.
  */
 import type { Edge } from '../../types';
-import { pushTo, report, type AnalysisPass } from '../context';
+import { validAdjacency } from '../adjacency';
+import { report, type AnalysisPass } from '../context';
 import { edgeLoc, nodeLoc, type RelatedLocation } from '../diagnostics';
 
 /**
@@ -17,43 +18,44 @@ import { edgeLoc, nodeLoc, type RelatedLocation } from '../diagnostics';
 export const MAX_CYCLE_RELATED = 64;
 
 interface Frame {
-  readonly id: string;
+  /** Dense node number. */
+  readonly node: number;
   /** Edge the DFS followed to reach this node (undefined for a root). */
   readonly via: Edge | undefined;
+  /** Next position in this node's row of `dataOut`. */
   next: number;
 }
 
-const NONE: readonly Edge[] = [];
+const DONE = -2;
+const UNSEEN = -1;
 
 export const cyclesPass: AnalysisPass = {
   name: 'cycles',
   run(ctx) {
-    const succ = new Map<string, Edge[]>();
-    for (const e of ctx.validEdges) if (e.kind === 'data') pushTo(succ, e.from.node, e);
-
-    const done = new Set<string>();
-    const onStack = new Map<string, number>(); // node id -> index in `stack`
-    const reported = new Set<string>();
+    const { ids, dataOut, dataEdges, dataTo } = validAdjacency(ctx);
+    // state[n]: UNSEEN, DONE, or the node's position on the DFS stack.
+    const state = new Int32Array(ids.length).fill(UNSEEN);
+    const reported = new Uint8Array(ids.length);
     const stack: Frame[] = [];
-    for (const root of ctx.index.nodes.keys()) {
-      if (done.has(root)) continue;
-      stack.push({ id: root, via: undefined, next: 0 });
-      onStack.set(root, 0);
+    for (let root = 0; root < ids.length; root++) {
+      if (state[root] !== UNSEEN) continue;
+      stack.push({ node: root, via: undefined, next: dataOut.start[root]! });
+      state[root] = 0;
       while (stack.length > 0) {
         const frame = stack[stack.length - 1]!;
-        const out = succ.get(frame.id) ?? NONE;
-        if (frame.next >= out.length) {
-          onStack.delete(frame.id);
-          done.add(frame.id);
+        if (frame.next >= dataOut.start[frame.node + 1]!) {
+          state[frame.node] = DONE;
           stack.pop();
           continue;
         }
-        const edge = out[frame.next++]!;
+        const k = dataOut.items[frame.next++]!;
+        const edge = dataEdges[k]!;
         const next = edge.to.node;
-        const at = onStack.get(next);
-        if (at !== undefined) {
-          if (!reported.has(next)) {
-            reported.add(next);
+        const n = dataTo[k]!;
+        const at = state[n]!;
+        if (at >= 0) {
+          if (!reported[n]) {
+            reported[n] = 1;
             const length = stack.length - at;
             report(ctx, {
               code: 'DATA_CYCLE',
@@ -63,9 +65,9 @@ export const cyclesPass: AnalysisPass = {
               related: cycleEdges(stack, at, edge),
             });
           }
-        } else if (!done.has(next)) {
-          onStack.set(next, stack.length);
-          stack.push({ id: next, via: edge, next: 0 });
+        } else if (at === UNSEEN) {
+          state[n] = stack.length;
+          stack.push({ node: n, via: edge, next: dataOut.start[n]! });
         }
       }
     }

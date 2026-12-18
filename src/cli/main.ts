@@ -9,9 +9,9 @@
  */
 import {
   DEFAULT_MAX_STEPS,
+  createInterpreter,
   formatValue,
   parseProject,
-  runGraph,
   validateGraph,
   type Diagnostic,
   type Graph,
@@ -22,7 +22,14 @@ export interface CliIo {
   readFile(path: string): string;
   stdout(text: string): void;
   stderr(text: string): void;
+  /** Lets pending I/O events run between execution slices (e.g. a closed pipe). */
+  yield?(): Promise<void>;
+  /** True once stdout can no longer be written (EPIPE): the run stops early. */
+  closed?(): boolean;
 }
+
+/** Steps executed between yields while streaming a run. */
+export const CLI_SLICE_STEPS = 50_000;
 
 export const USAGE = `Usage:
   flow validate <file.flow.json>
@@ -30,11 +37,15 @@ export const USAGE = `Usage:
 
 Exit codes: 0 ok, 1 invalid program or runtime error, 2 usage or load error.`;
 
-export function runCli(argv: readonly string[], io: CliIo): number {
+export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
   const [command, ...rest] = argv;
-  if (command === undefined || command === '-h' || command === '--help') {
-    (command ? io.stdout : io.stderr)(USAGE + '\n');
-    return command ? 0 : 2;
+  if (command === undefined) {
+    io.stderr(USAGE + '\n');
+    return 2;
+  }
+  if (command === '-h' || command === '--help' || rest.includes('--help') || rest.includes('-h')) {
+    io.stdout(USAGE + '\n');
+    return 0;
   }
   if (command !== 'validate' && command !== 'run') return usageError(io, `Unknown command "${command}"`);
 
@@ -44,9 +55,10 @@ export function runCli(argv: readonly string[], io: CliIo): number {
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!;
     if (a === '--trace' && command === 'run') trace = true;
-    else if (a === '--max-steps' && command === 'run') {
-      const n = Number(rest[++i]);
-      if (!Number.isInteger(n) || n < 1) return usageError(io, '--max-steps needs a positive integer');
+    else if ((a === '--max-steps' || a.startsWith('--max-steps=')) && command === 'run') {
+      const raw = a === '--max-steps' ? rest[++i] : a.slice('--max-steps='.length);
+      const n = raw !== undefined && /^[1-9][0-9]*$/.test(raw) ? Number(raw) : NaN;
+      if (!Number.isSafeInteger(n)) return usageError(io, '--max-steps needs a positive integer');
       maxSteps = n;
     } else if (a.startsWith('-')) return usageError(io, `Unknown option "${a}"`);
     else if (file === undefined) file = a;
@@ -66,14 +78,27 @@ export function runCli(argv: readonly string[], io: CliIo): number {
     return result.valid ? 0 : 1;
   }
 
-  const state = runGraph(graph, { maxSteps });
+  // Stream output as it is produced; the interpreter only retains a short tail.
+  const interp = createInterpreter(graph, {
+    maxSteps,
+    outputLimit: 1,
+    ...(trace ? {} : { traceLimit: 1 }),
+    onOutput: (line) => {
+      if (!io.closed?.()) io.stdout(line.text + '\n');
+    },
+  });
+  let state = interp.getState();
   if (state.status === 'invalid') {
     for (const d of state.diagnostics) if (d.severity === 'error') io.stderr(formatDiagnostic(d) + '\n');
     io.stderr('invalid: the program has errors and was not run\n');
     return 1;
   }
-  if (state.outputDropped > 0) io.stdout(`… ${state.outputDropped} earlier lines dropped\n`);
-  for (const line of state.output) io.stdout(line.text + '\n');
+  while (!interp.isFinished()) {
+    interp.runFor(CLI_SLICE_STEPS);
+    if (io.yield) await io.yield();
+    if (io.closed?.()) return 0; // the reader went away (e.g. `| head`): stop quietly
+  }
+  state = interp.getState();
   if (trace) {
     if (state.traceDropped > 0) io.stderr(`trace: first ${state.traceDropped} steps dropped\n`);
     for (const t of state.trace) {

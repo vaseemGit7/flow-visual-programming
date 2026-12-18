@@ -10,6 +10,8 @@ export {
   DEFAULT_OUTPUT_LIMIT,
   DEFAULT_TRACE_LIMIT,
   Machine,
+  logLength,
+  logSlice,
   type ExecutionState,
   type ExecutionStatus,
   type MachineOptions,

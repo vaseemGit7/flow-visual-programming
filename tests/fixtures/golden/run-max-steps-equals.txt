@@ -1,0 +1,6 @@
+exit 1
+--- stdout
+0
+--- stderr
+step_limit: STEP_LIMIT Execution stopped after 5 steps at n7
+step_limit after 5 step(s); i=1

@@ -125,3 +125,34 @@ describe('no-op edits return the same graph object', () => {
     expect(u.ok && u.value).toBe(v.value);
   });
 });
+
+describe('graph index cache', () => {
+  it('reuses the index for the same graph but keeps only a few graphs', async () => {
+    const { getGraphIndex, GRAPH_INDEX_CACHE_SIZE, renameGraph } = await import('../../src/core');
+    const g = createGraph('a');
+    expect(getGraphIndex(g)).toBe(getGraphIndex(g));
+    const first = getGraphIndex(g);
+    for (let i = 0; i <= GRAPH_INDEX_CACHE_SIZE; i++) getGraphIndex(renameGraph(g, String(i)));
+    // g was pushed out of the cache: a fresh (equal but not identical) index is built.
+    expect(getGraphIndex(g)).not.toBe(first);
+  });
+});
+
+describe('logSlice / logLength', () => {
+  it('match slicing the materialised arrays, including after drops', async () => {
+    const { createInterpreter, logLength, logSlice } = await import('../../src/core');
+    const { countingLoop } = await import('./helpers');
+    const it2 = createInterpreter(countingLoop(50), { traceLimit: 7, outputLimit: 5 });
+    const snaps = [];
+    while (!it2.isFinished()) snaps.push(it2.step());
+    for (const s of snaps) {
+      for (const log of ['output', 'trace'] as const) {
+        const full = s[log];
+        expect(logLength(s, log)).toBe(full.length);
+        for (const [a, b] of [[0, 3], [-3, undefined], [2, 2], [0, 100], [-100, undefined]] as const) {
+          expect(logSlice(s, log, a, b)).toEqual(full.slice(a, b));
+        }
+      }
+    }
+  });
+});

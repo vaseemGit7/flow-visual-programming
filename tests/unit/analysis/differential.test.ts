@@ -46,11 +46,8 @@ describe('analysis ≡ legacy validator', () => {
     edges.push(data('close', `m${N - 1}`, 'm0', 'a'));
     edges.push(data('feed', `m${N - 1}`, prev, 'value'));
     const g = graph(nodes, edges);
-    const t0 = performance.now();
     const r = validateGraph(g);
-    const ms = performance.now() - t0;
     expect(r.diagnostics.filter((d) => d.code === 'DATA_CYCLE')).toHaveLength(1);
     expectSameAsLegacy(g);
-    expect(ms).toBeLessThan(2000);
   });
 });

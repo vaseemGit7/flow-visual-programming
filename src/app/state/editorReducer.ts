@@ -152,7 +152,9 @@ const VIEW_ACTIONS = new Set<EditorAction['type']>([
   'setCanvasSize',
   'message',
   'select',
+  'runStarted',
   'runProgress',
+  'runFinished',
   'setMaxSteps',
 ]);
 

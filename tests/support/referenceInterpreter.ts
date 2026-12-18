@@ -17,6 +17,11 @@
  *     quadratic and too slow for 10,000 programs). Observable results are
  *     identical.
  *
+ * NOTE: this is deliberately NOT the interpreter on `main` before M1 (48270ae),
+ * which evaluated inputs in reverse port order by accident and so blames a
+ * different node in ~1% of multi-failure programs. docs/semantics.md §5 defines
+ * port order; this oracle implements it.
+ *
  * It evaluates data inputs recursively (host call stack), so it is only suitable
  * for small graphs. States have the M0 shape: no `outputDropped`/`traceDropped`
  * and unbounded output/trace.

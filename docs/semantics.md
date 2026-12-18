@@ -138,6 +138,20 @@ value }`), `trace` (entries `{ step, nodeId, nodeType, inputs, exitPort }`, one 
 executed exec node; `exitPort` is `null` for the node that raised an error),
 `outputDropped`, `traceDropped`, `error`, `diagnostics`.
 
+**Change in M1 (error attribution).** The first published build (`b95da0c`) evaluated
+inputs in port order. A later hardening change (`48270ae`, iterative evaluation)
+accidentally evaluated the *last* port first and type-checked inputs only after all
+of them were evaluated. When several inputs of one node failed, that build blamed a
+different node: 97 of 10,000 generated programs differ, always in `error.nodeId` /
+`error.message`. M1 restores and specifies the port-order rule above; the
+differential test's oracle is the `b95da0c` interpreter for that reason.
+
+**Streaming output.** The `onOutput(line)` option is called synchronously for every
+output line as it is produced, before `outputLimit` truncation, so hosts can stream
+complete output while retaining only a short log. `logLength(state, log)` and
+`logSlice(state, log, start, end?)` read part of a snapshot's output or trace
+without copying the whole retained log.
+
 **Bounded logs.** `output` and `trace` keep only the most recent `outputLimit` /
 `traceLimit` entries; `outputDropped` / `traceDropped` count the entries discarded
 from the start. Step numbers inside entries are unaffected.

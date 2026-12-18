@@ -105,7 +105,12 @@ export function Toolbar() {
             data-testid="max-steps-input"
             defaultValue={state.maxSteps}
             key={state.maxSteps}
-            onBlur={(e) => dispatch({ type: 'setMaxSteps', maxSteps: Number(e.currentTarget.value) })}
+            onBlur={(e) => {
+              const n = Number(e.currentTarget.value);
+              if (Number.isFinite(n) && n >= 1) dispatch({ type: 'setMaxSteps', maxSteps: n });
+              // Show the limit actually in effect (clamped, or unchanged if the entry was rejected).
+              e.currentTarget.value = String(Number.isFinite(n) && n >= 1 ? Math.min(Math.round(n), MAX_STEPS_LIMIT) : state.maxSteps);
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') e.currentTarget.blur();
             }}

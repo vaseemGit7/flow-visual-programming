@@ -21,12 +21,15 @@ const cases: [name: string, argv: string[]][] = [
   ['usage-no-file', ['run']],
   ['usage-bad-max-steps', ['run', `${F}/hello.flow.json`, '--max-steps', '0']],
   ['usage-unknown-command', ['compile', `${F}/hello.flow.json`]],
+  ['run-max-steps-equals', ['run', `${F}/infinite-loop.flow.json`, '--max-steps=5']],
+  ['help-after-command', ['run', '--help']],
+  ['usage-hex-max-steps', ['run', `${F}/hello.flow.json`, '--max-steps', '0x10']],
 ];
 
-function invoke(argv: string[]): string {
+async function invoke(argv: string[]): Promise<string> {
   let stdout = '';
   let stderr = '';
-  const code = runCli(argv, {
+  const code = await runCli(argv, {
     readFile: (p) => readFileSync(p, 'utf8'),
     stdout: (t) => void (stdout += t),
     stderr: (t) => void (stderr += t),
@@ -38,8 +41,8 @@ function invoke(argv: string[]): string {
 
 describe('flow CLI (golden files)', () => {
   for (const [name, argv] of cases) {
-    it(name, () => {
-      const actual = invoke(argv);
+    it(name, async () => {
+      const actual = await invoke(argv);
       const path = `${F}/golden/${name}.txt`;
       if (process.env['UPDATE_GOLDEN'] || !existsSync(path)) {
         mkdirSync(`${F}/golden`, { recursive: true });

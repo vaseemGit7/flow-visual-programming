@@ -26,6 +26,20 @@ Requirements: Node.js 22 and npm. End-to-end tests use the locally installed Goo
 | `npm run typecheck` | `tsc` for the whole project, plus a core-only pass with no DOM/Node types |
 | `npm test` | Unit and integration tests (vitest, Node environment, no browser) |
 | `npm run test:e2e` | Playwright browser workflow tests (starts or reuses the dev server) |
+| `npm run bench` | Core benchmarks (validation, a 1,000,000-step run, `connectableInputs`) |
+| `npm run perf` | Check the Milestone 1 performance targets on a production bundle in plain Node (exit 1 if one is missed). Timing is not asserted in `npm test`. |
+| `npm run build:cli` | Bundle the headless CLI to `dist/cli/flow.mjs` |
+| `npm run flow -- run <file>` | Build the CLI and run a project file |
+
+### Command line
+
+```bash
+npm run build:cli
+node dist/cli/flow.mjs validate tests/fixtures/invalid.flow.json
+node dist/cli/flow.mjs run tests/fixtures/counting-loop.flow.json --max-steps 1000 --trace
+```
+
+`validate` prints diagnostics. `run` prints program output to stdout, and status, errors and the optional trace to stderr. Output is streamed as the program runs, so long runs print everything (not just the last 100,000 lines), and piping into `head` stops the run quietly. Exit codes: 0 ok, 1 invalid program or runtime error or step limit, 2 usage or load error.
 
 E2E tests use `channel: 'chrome'`. To use Playwright's bundled Chromium instead, run `npx playwright install chromium` and set `FLOW_E2E_CHANNEL=bundled`.
 
@@ -38,7 +52,7 @@ E2E tests use `channel: 'chrome'`. To use Playwright's bundled Chromium instead,
 - **Undo and redo:** Ctrl/Cmd+Z, and Ctrl/Cmd+Shift+Z (or Ctrl+Y). Undo covers node, edge, config and variable edits, and each drag counts as one step.
 - **Pan and zoom:** drag the background to pan. The mouse wheel zooms about the cursor; the corner buttons do too.
 - **Variables:** with nothing selected, the inspector shows the variable declarations.
-- **Run:** press Run (or Ctrl/Cmd+Enter). The console shows four things:
+- **Run:** press Run (or Ctrl/Cmd+Enter). Programs run in time-boxed slices, so the editor stays responsive, and **Stop** interrupts a long run while keeping its partial output. **Max steps** in the toolbar sets the step limit, from 1 to 10,000,000. The console shows four things:
   - Output
   - final variable values
   - live validation Problems; clicking one selects the node
@@ -51,13 +65,19 @@ E2E tests use `channel: 'chrome'`. To use Playwright's bundled Chromium instead,
 src/core/            UI-independent: no React, no DOM (enforced by tsconfig.core.json + a test)
   types.ts           Graph, NodeInstance, Edge, PortType, Value, Result
   model/graph.ts     pure immutable edit operations (addNode, connect, updateVariable, …)
+  model/graphIndex.ts  cached O(N+E) lookup tables shared by validator, interpreter and editor
+  analysis/          validator passes, structured diagnostics (locations, related, params), message catalogue
   nodes/             node definitions (ports, config, evaluate/execute) + registry
   validation/        connection compatibility; whole-graph diagnostics
-  runtime/           step-wise interpreter, structured errors, value helpers
+  runtime/           execution machine (compiled tables, frames), bounded logs, interpreter API
   persistence/       project envelope, migration registry, shape validation, ProjectStore
-src/app/             React UI (state/ reducer + history, editor/ SVG canvas, panels/)
+src/app/             React UI (state/ reducer, history, runner; editor/ SVG canvas; panels/)
+src/cli/             headless `flow validate` / `flow run`
 docs/semantics.md    normative semantics of graphs, validation, execution and files
-tests/unit/          vitest suites (core behaviour, editor reducer, regressions)
+tests/unit/          vitest suites (core behaviour, analysis, machine, differential, properties, CLI goldens, editor reducer)
+tests/support/       reference interpreter (oracle), seeded program generator, large-graph builders
+tests/bench/         vitest benchmarks
+tests/fixtures/      sample projects and CLI golden outputs
 e2e/                 Playwright workflow tests
 ```
 
@@ -99,7 +119,7 @@ See `docs/semantics.md` for the precise rules.
 
 ## Tests and verification
 
-- **Unit and integration (vitest):** 264 tests. They cover:
+- **Unit and integration (vitest):** see `npx vitest run` for the current count. They cover:
   - model edits and immutability
   - connection rules
   - every validation code
@@ -110,11 +130,20 @@ See `docs/semantics.md` for the precise rules.
   - the core boundary
   - editor reducer behaviour
   - review regressions: 20,000-node graphs, id overflow, UTF-8 size limit
-- **E2E (Playwright, Chrome):** 4 workflows.
+  - **differential testing:** 10,000 generated valid programs run on both the execution machine and the original reference interpreter, with identical results required
+  - **property tests (fast-check):** `connect` never creates data cycles, `connectableInputs` agrees with `checkConnection`, validation and execution are deterministic, and serialization round-trips
+  - **validator equivalence:** the pass-based validator is compared against a frozen copy of the previous validator on 3,000 malformed graphs
+  - **bounded logs and snapshot immutability:** `runFor` and first-failing-port error order
+  - **CLI golden files:** `tests/fixtures/golden/`
+  - **performance guards** for the Milestone 1 targets
+- **E2E (Playwright, Chrome):** 7 workflows.
   1. Build Entry → Print(2 + 3) in the UI. Run it and get `5`, change the op and get `6`, then save, reload and reopen.
   2. A type-mismatched connection is refused, and an invalid graph does not run.
   3. Delete, undo and redo.
   4. Export, then import. Future-version and malformed files are rejected without losing the current graph.
+  5. Stop interrupts a long run and keeps its partial output.
+  6. The Max steps field controls the step limit.
+  7. A problem's related location selects the node it points at.
 
 ## Known limitations and technical debt
 
@@ -123,7 +152,8 @@ See `docs/semantics.md` for the precise rules.
   - Config is a flat map of primitives, which will need a richer, versioned shape later.
   - Ids are sequential (`n<k>`) and may be reused after deletion. That is fine for a single local editor, but not for merging or copy/paste across projects (planned for format v2).
 - **Interpreter**
-  - It runs synchronously on the UI thread. Long runs block the UI, and the step limit (10,000) is the safeguard.
+  - It runs on the UI thread in time-boxed slices (12 ms per frame), so very long runs are slower than in the CLI. A Web Worker is planned for the debugger milestone.
+  - Output and trace keep the most recent 100,000 entries each; older entries are dropped and counted.
   - The step limit counts exec steps only. Data evaluation is bounded by graph size because data graphs are acyclic.
 - **Editor**
   - No multi-select, copy/paste, comments, minimap, or reconnecting by dragging a wire end.

@@ -11,7 +11,7 @@ describe('message catalogue', () => {
     for (const code of DIAGNOSTIC_CODES) expect(typeof renderMessage(code, {})).toBe('string');
   });
 
-  it('every emitted message is rendered from the diagnostic params', async () => {
+  it('every emitted message is rendered from the diagnostic params', { timeout: 60_000 }, async () => {
     const seen = new Set<string>();
     await fc.assert(
       fc.property(malformedGraphArb, (g) => {

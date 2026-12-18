@@ -1,9 +1,9 @@
 /**
  * GraphIndex: O(N+E) lookup tables over an immutable Graph.
  *
- * Built once per (graph, registry) pair and cached in a WeakMap, so every
- * consumer (validator, interpreter, connection checks, UI) shares one index and
- * no consumer rescans `graph.edges`.
+ * Built once per (graph, registry) pair and kept in a small most-recently-used
+ * cache, so consumers working on the same graph share one index and no consumer
+ * rescans `graph.edges`.
  *
  * The index tolerates malformed graphs: on duplicate node ids the first node
  * wins, unknown node types have no definition/ports, and edges to missing
@@ -36,19 +36,26 @@ export interface GraphIndex {
 export const portKey = (node: string, port: string): string => `${node}:${port}`;
 
 const EMPTY: readonly Edge[] = [];
-const cache = new WeakMap<Graph, Map<NodeRegistry, GraphIndex>>();
+/**
+ * Most recently used indexes. Deliberately small: an editor keeps up to 100
+ * graph versions in undo history, and indexing every one of them (~10 MB at
+ * 10k nodes) would hold far more memory than the graphs themselves. Typical
+ * access touches one or two graphs at a time (validate, then run or connect).
+ */
+export const GRAPH_INDEX_CACHE_SIZE = 4;
+const recent: GraphIndex[] = [];
 
 export function getGraphIndex(graph: Graph, registry: NodeRegistry = builtinRegistry): GraphIndex {
-  let perRegistry = cache.get(graph);
-  if (!perRegistry) {
-    perRegistry = new Map();
-    cache.set(graph, perRegistry);
+  const at = recent.findIndex((x) => x.graph === graph && x.registry === registry);
+  if (at === 0) return recent[0]!;
+  if (at > 0) {
+    const [hit] = recent.splice(at, 1);
+    recent.unshift(hit!);
+    return hit!;
   }
-  let index = perRegistry.get(registry);
-  if (!index) {
-    index = buildIndex(graph, registry);
-    perRegistry.set(registry, index);
-  }
+  const index = buildIndex(graph, registry);
+  recent.unshift(index);
+  if (recent.length > GRAPH_INDEX_CACHE_SIZE) recent.length = GRAPH_INDEX_CACHE_SIZE;
   return index;
 }
 
@@ -65,17 +72,48 @@ function buildIndex(graph: Graph, registry: NodeRegistry): GraphIndex {
     defs.set(n.id, def);
     ports.set(n.id, def.ports(n, ctx));
   }
-  const edgesIntoPort = new Map<string, Edge[]>();
-  const edgesOutOfPort = new Map<string, Edge[]>();
-  const edgesFrom = new Map<string, Edge[]>();
-  const edgesTo = new Map<string, Edge[]>();
-  for (const e of graph.edges) {
-    push(edgesIntoPort, portKey(e.to.node, e.to.port), e);
-    push(edgesOutOfPort, portKey(e.from.node, e.from.port), e);
-    push(edgesFrom, e.from.node, e);
-    push(edgesTo, e.to.node, e);
+  // Edge tables are built on first use: the validator does not need them, and
+  // building four keyed maps for every graph version dominated validation time.
+  let edgeTables: EdgeTables | null = null;
+  const tables = (): EdgeTables => (edgeTables ??= buildEdgeTables(graph.edges));
+  return {
+    graph,
+    registry,
+    ctx,
+    nodes,
+    defs,
+    ports,
+    get edgesIntoPort() {
+      return tables().intoPort;
+    },
+    get edgesOutOfPort() {
+      return tables().outOfPort;
+    },
+    get edgesFrom() {
+      return tables().from;
+    },
+    get edgesTo() {
+      return tables().to;
+    },
+  };
+}
+
+interface EdgeTables {
+  readonly intoPort: Map<string, Edge[]>;
+  readonly outOfPort: Map<string, Edge[]>;
+  readonly from: Map<string, Edge[]>;
+  readonly to: Map<string, Edge[]>;
+}
+
+function buildEdgeTables(edges: readonly Edge[]): EdgeTables {
+  const t: EdgeTables = { intoPort: new Map(), outOfPort: new Map(), from: new Map(), to: new Map() };
+  for (const e of edges) {
+    push(t.intoPort, portKey(e.to.node, e.to.port), e);
+    push(t.outOfPort, portKey(e.from.node, e.from.port), e);
+    push(t.from, e.from.node, e);
+    push(t.to, e.to.node, e);
   }
-  return { graph, registry, ctx, nodes, defs, ports, edgesIntoPort, edgesOutOfPort, edgesFrom, edgesTo };
+  return t;
 }
 
 export function edgesFrom(index: GraphIndex, node: string): readonly Edge[] {

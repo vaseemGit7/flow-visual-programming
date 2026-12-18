@@ -10,9 +10,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "bench": "vitest bench --run",
+    "bench": "vitest bench --run --reporter=verbose",
     "build:cli": "vite build --config vite.cli.config.ts",
-    "flow": "npm run -s build:cli && node dist/cli/flow.mjs"
+    "flow": "npm run -s build:cli && node dist/cli/flow.mjs",
+    "perf": "vite build --config vite.perf.config.ts && node --expose-gc dist/perf/perf.mjs"
   },
   "license": "UNLICENSED",
   "dependencies": {

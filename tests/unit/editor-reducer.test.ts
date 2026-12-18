@@ -119,3 +119,14 @@ describe('run lifecycle', () => {
     expect(apply(s, { type: 'setMaxSteps', maxSteps: 2500.4 }).maxSteps).toBe(2500);
   });
 });
+
+it('a run finishing during a drag does not end the drag', () => {
+  let s = withTwoNumbers();
+  const r = runGraph(s.graph);
+  s = apply(s, { type: 'dragStart' }, { type: 'runStarted', runId: 3, state: r }, { type: 'dragMove', nodeId: 'n2', position: { x: 9, y: 9 } });
+  s = apply(s, { type: 'runFinished', runId: 3, state: r, stopped: false });
+  expect(s.dragOrigin).not.toBeNull();
+  const past = s.history.past.length;
+  s = apply(s, { type: 'dragEnd' });
+  expect(s.history.past.length).toBe(past + 1);
+});

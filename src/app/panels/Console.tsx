@@ -1,15 +1,21 @@
 import { memo, useCallback, useMemo } from 'react';
-import { builtinRegistry, formatValue, type Diagnostic, type ExecutionState, type Graph, type Location, type OutputLine, type TraceEntry, type Value } from '../../core';
+import { builtinRegistry, formatValue, logLength, logSlice, type Diagnostic, type ExecutionState, type Graph, type Location, type OutputLine, type TraceEntry, type Value } from '../../core';
 import { useEditor } from '../state/EditorContext';
 import { sameProgram, type EditorAction } from '../state/editorReducer';
 
 /** Rendering cap for output lines and trace rows; the full data stays in the run result. */
 export const CONSOLE_ROW_LIMIT = 500;
 
+/** Node id -> type, built once per graph (trace rows look titles up by id). */
+const typeMaps = new WeakMap<Graph, Map<string, string>>();
 function nodeTitle(graph: Graph | null, nodeId: string | null | undefined, fallbackType?: string): string {
   if (!nodeId) return '';
-  const n = graph?.nodes.find((x) => x.id === nodeId);
-  const type = n?.type ?? fallbackType ?? '';
+  let types = graph ? typeMaps.get(graph) : undefined;
+  if (graph && !types) {
+    types = new Map(graph.nodes.map((n) => [n.id, n.type]));
+    typeMaps.set(graph, types);
+  }
+  const type = types?.get(nodeId) ?? fallbackType ?? '';
   return builtinRegistry.get(type)?.title ?? type;
 }
 
@@ -58,19 +64,18 @@ interface RunView {
   readonly traceDropped: number;
 }
 
+/** Copies only the rows shown (logSlice), never the whole retained logs. */
 function toRunView(run: ExecutionState): RunView {
-  const output = run.output;
-  const trace = run.trace;
   return {
     status: run.status,
     steps: run.steps,
     error: run.error,
     variables: run.variables,
-    outputRows: output.slice(0, CONSOLE_ROW_LIMIT),
-    outputRetained: output.length,
+    outputRows: logSlice(run, 'output', 0, CONSOLE_ROW_LIMIT),
+    outputRetained: logLength(run, 'output'),
     outputDropped: run.outputDropped,
-    traceRows: trace.slice(Math.max(0, trace.length - CONSOLE_ROW_LIMIT)),
-    traceRetained: trace.length,
+    traceRows: logSlice(run, 'trace', -CONSOLE_ROW_LIMIT),
+    traceRetained: logLength(run, 'trace'),
     traceDropped: run.traceDropped,
   };
 }

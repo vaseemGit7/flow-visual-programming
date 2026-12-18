@@ -71,6 +71,12 @@ export interface MachineOptions {
   traceLimit?: number;
   outputLimit?: number;
   registry?: NodeRegistry;
+  /**
+   * Called synchronously for every output line as it is produced, before any
+   * `outputLimit` truncation, so hosts (the CLI, a future debugger) can stream
+   * the complete output while keeping the retained log small.
+   */
+  onOutput?: (line: OutputLine) => void;
 }
 
 /** One activation of a graph body. M1 always has exactly one; M5 adds call frames. */
@@ -106,12 +112,13 @@ export class Machine {
   private readonly defs: NodeDefinition[] = [];
   private readonly inputs: CompiledInput[][] = [];
   private readonly exits: Map<string, number>[] = []; // exec output port -> target index (-1 = none)
-  private readonly memoEpoch: Int32Array;
+  private readonly memoEpoch: Float64Array;
   private readonly memoValue: Value[];
   private epoch = 0;
   /** Node whose implementation is currently running (for fault attribution and print). */
   private active = -1;
   private readonly services: ExecServices;
+  private readonly onOutput: ((line: OutputLine) => void) | undefined;
 
   constructor(graph: Graph, options: MachineOptions = {}) {
     const registry = options.registry ?? builtinRegistry;
@@ -119,11 +126,12 @@ export class Machine {
     if (!Number.isInteger(this.maxSteps) || this.maxSteps < 1) throw new RangeError('maxSteps must be a positive integer');
     this.output = new BoundedLog(options.outputLimit ?? DEFAULT_OUTPUT_LIMIT);
     this.trace = new BoundedLog(options.traceLimit ?? DEFAULT_TRACE_LIMIT);
+    this.onOutput = options.onOutput;
 
     const validation = validateGraph(graph, registry);
     this.diagnostics = validation.diagnostics;
     this.status = validation.valid ? 'ready' : 'invalid';
-    this.memoEpoch = new Int32Array(validation.valid ? graph.nodes.length : 0);
+    this.memoEpoch = new Float64Array(validation.valid ? graph.nodes.length : 0);
     this.memoValue = [];
 
     const self = this;
@@ -146,7 +154,9 @@ export class Machine {
         self.variables.set(name, value);
       },
       print(value) {
-        self.output.push({ step: self.steps, nodeId: self.activeId() ?? '', text: formatValue(value), value });
+        const line = { step: self.steps, nodeId: self.activeId() ?? '', text: formatValue(value), value };
+        self.output.push(line);
+        self.onOutput?.(line);
       },
     };
 
@@ -334,10 +344,42 @@ export class Machine {
       error: this.error,
       diagnostics: this.diagnostics,
     };
-    defineLazyArray(state, 'output', this.output.view());
-    defineLazyArray(state, 'trace', this.trace.view());
+    const views = { output: this.output.view(), trace: this.trace.view() };
+    defineLazyArray(state, 'output', views.output);
+    defineLazyArray(state, 'trace', views.trace);
+    Object.defineProperty(state, LOG_VIEWS, { value: views, enumerable: false });
     return state as unknown as ExecutionState;
   }
+}
+
+const LOG_VIEWS = Symbol('flow.logViews');
+
+type LogName = 'output' | 'trace';
+type LogEntry<K extends LogName> = K extends 'output' ? OutputLine : TraceEntry;
+
+function viewsOf(state: ExecutionState): Record<LogName, LogView<OutputLine | TraceEntry>> | undefined {
+  return (state as unknown as Record<symbol, Record<LogName, LogView<OutputLine | TraceEntry>>>)[LOG_VIEWS];
+}
+
+/** Number of retained entries in a snapshot's output or trace, without copying it. */
+export function logLength(state: ExecutionState, log: LogName): number {
+  const v = viewsOf(state)?.[log];
+  return v ? v.end - v.start : state[log].length;
+}
+
+/**
+ * Entries `[start, end)` (indexes into the retained log, like Array.slice) of a
+ * snapshot's output or trace, copying only that range. Use this instead of
+ * `state.output` / `state.trace` when only a head or tail is needed.
+ */
+export function logSlice<K extends LogName>(state: ExecutionState, log: K, start: number, end?: number): LogEntry<K>[] {
+  const v = viewsOf(state)?.[log];
+  if (!v) return (state[log] as readonly LogEntry<K>[]).slice(start, end);
+  const len = v.end - v.start;
+  const clamp = (i: number) => (i < 0 ? Math.max(0, len + i) : Math.min(i, len));
+  const s = clamp(start);
+  const e = end === undefined ? len : clamp(end);
+  return v.array.slice(v.start + s, v.start + Math.max(s, e)) as LogEntry<K>[];
 }
 
 function defineLazyArray<T>(target: object, key: string, view: LogView<T>): void {

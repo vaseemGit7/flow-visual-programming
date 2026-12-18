@@ -46,6 +46,11 @@ export interface GenOptions {
   maxExec?: number;
   /** Max expression depth. Default 3. */
   maxDepth?: number;
+  /**
+   * Probability of appending unreachable exec nodes (valid, but carrying
+   * UNREACHABLE warnings) and unused pure nodes. Default 0 (corpus unchanged).
+   */
+  deadNodes?: number;
 }
 
 const ARITH_OPS = ['add', 'sub', 'mul', 'div', 'mod'] as const;
@@ -186,6 +191,17 @@ export function generateProgram(seed: number, opts: GenOptions = {}): Graph {
       wire(add('var.get', { variable: counter!.name }), 'out', done, 'value');
       wire(loopBack.branch, 'false', done, 'in');
     }
+  }
+
+  // Dead code: exec nodes no edge reaches (inputs fully wired) and an unused pure expression.
+  if (chance(opts.deadNodes ?? 0)) {
+    const dead = add('io.print');
+    wire(expr(pick(['number', 'string', 'boolean'] as const), 0), 'out', dead, 'value');
+    const v0 = pick(vars);
+    const deadSet = add('var.set', { variable: v0.name });
+    wire(expr(v0.type, 0), 'out', deadSet, 'value');
+    wire(dead, 'next', deadSet, 'in');
+    expr('number', 0);
   }
 
   const v = validateGraph(g);
