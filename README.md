@@ -263,6 +263,6 @@ Completed: the initial version and **M1, Core foundations**. Nothing is in progr
 
 ## Licence
 
-Copyright © 2026 vaseemGit7. All rights reserved.
+FLOW is released under the MIT License; see [LICENSE](LICENSE). Copyright (c) 2026 vaseemGit7.
 
-This project is not released under an open-source licence; `package.json` declares it `UNLICENSED`. Its dependencies are third-party packages under their own licences. The packages used at run time are `react`, `react-dom` and `scheduler`, all MIT-licensed.
+Third-party dependencies are not part of FLOW and remain under their own licences. The packages used at run time (`react`, `react-dom` and `scheduler`) are MIT-licensed.

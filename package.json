@@ -15,7 +15,7 @@
     "flow": "vite build --config vite.cli.config.ts --logLevel warn && node dist/cli/flow.mjs",
     "perf": "vite build --config vite.perf.config.ts && node --expose-gc dist/perf/perf.mjs"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "engines": {
     "node": ">=22"
   },
