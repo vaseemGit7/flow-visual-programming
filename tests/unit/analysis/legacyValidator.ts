@@ -1,6 +1,6 @@
 /**
  * Frozen copy of the pre-analysis validator (src/core/validation/graph.ts at
- * commit 88f1ad7), kept only as the reference for differential tests.
+ * commit 8a99c8c), kept only as the reference for differential tests.
  * Do not modify.
  */
 import { VARIABLE_NAME_PATTERN } from '../../../src/core/model/graph';
